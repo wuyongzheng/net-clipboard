@@ -15,6 +15,41 @@ layer refuses every request other than GET in paster mode.
 Supported content: plain text, HTML (e.g. from a browser), rich text (RTF) and
 images. Files are planned for a later version.
 
+## Why
+
+Many companies split work across two machines: a locked-down PC on the
+corporate network, where all Internet traffic goes through an HTTP proxy, and
+a separate PC with unrestricted Internet access. Rules like this usually
+target data *leaving* the company. Bringing material *in* is part of daily
+work: a snippet from documentation, an error message you looked up, a
+screenshot, a table from a web page.
+
+In practice that often means retyping text by hand, emailing yourself, or
+going through a chat or file-sharing service that may itself be blocked, may
+mangle formatting, and keeps a copy of your data on someone else's servers.
+
+net-clipboard makes this one keystroke on each side, and is designed for that
+setting:
+
+- **Strictly one-way.** The corporate PC only ever downloads. It cannot upload
+  clipboard content, even by mistake. This is enforced in the code, not just
+  hidden in the UI (see [docs/architecture.md](docs/architecture.md#upload-guard-paster-must-never-upload)).
+- **Works through corporate proxies.** It uses the Windows proxy settings, PAC
+  scripts, NTLM/Kerberos proxy login and the company's HTTPS-inspection
+  certificate, exactly like the browser. There is nothing to configure.
+- **Your server, your data.** You run the small server yourself. Content is
+  end-to-end encrypted with a key that only your two PCs know, and it is kept
+  in memory only.
+- **Keeps formatting.** Rich text, HTML tables and images arrive as they were
+  copied, not just plain text.
+- **Nothing to install.** It is a single portable `.exe` with no runtime
+  dependencies, plus a single static Linux binary for the server.
+
+> **Check your company's policy first.** net-clipboard does not bypass any
+> security control: it uses the proxy like any browser, and it only brings
+> data in. Still, some organizations restrict which tools and external
+> servers may be used. Make sure using it is allowed where you work.
+
 ## How it works
 
 ```
