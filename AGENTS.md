@@ -1,0 +1,70 @@
+# AGENTS.md
+
+Instructions for AI coding agents working in this repository. This file is
+the project memory: record durable decisions and preferences here, not in an
+agent-private memory store.
+
+## Owner's working preferences
+
+- Keep notes and decisions in this file (AGENTS.md), not in agent memory.
+- Commit messages must **not** contain AI co-author lines
+  (no `Co-Authored-By:` for agents).
+- Backward compatibility does not matter: change the protocol, blob format,
+  INI keys or command-line flags freely. Update the docs in the same commit.
+- Do not install software without approval. Per-user Go modules are fine
+  if needed, but there are none now.
+- Stop and ask before important decisions, especially adding any
+  third-party dependency (C++ library, Go module, Python package).
+- Agents may commit without asking.
+
+## Project summary
+
+One-way clipboard transfer: copier (Internet PC) → server → paster (corporate
+PC behind an NTLM, TLS-inspecting HTTP proxy). See README.md (users),
+docs/architecture.md, docs/protocol.md, docs/building.md (developers).
+
+## Build and test
+
+```
+make            # client exe + server
+make check      # go vet/test + client unit tests under wine
+make e2e        # client <-> server round trip under wine
+```
+
+Go is at `/usr/local/go/bin/go`; the Makefile finds it even if `PATH` lacks it.
+Run `make check` (and `make e2e` when touching net/crypto/payload) before
+committing. No display is available here, so GUI behavior (tray, dialog,
+hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
+
+## Invariants (do not break)
+
+1. **A paster never uploads.** Keep every layer of the upload guard described in
+   docs/architecture.md. In particular `request()` in `client/src/net.cpp`
+   must refuse non-GET verbs unless the locked mode is Copier, and the mode
+   must stay write-once and not editable in the settings dialog after first
+   setup.
+2. **Never log** clipboard content, passwords or keys (client or server).
+3. **No third-party code** without the owner's approval. The client uses only
+   Win32/CNG/WinINet/WIC/DPAPI; the server uses only the Go standard library.
+4. The server stays content-agnostic: it never decrypts and needs no crypto
+   beyond TLS.
+5. Clipboard formats are allow-listed (see docs/protocol.md). Do not
+   transfer arbitrary formats: handles and OLE formats do not survive a
+   transfer.
+
+## Decisions log
+
+- 2026-12-10: Client is C++17 built with mingw-w64 (win32 thread model, so use
+  Win32 threads, not `std::thread`), statically linked. The server is Go with
+  only the standard library.
+- 2026-12-10: Key derivation is PBKDF2-SHA256 with 600k iterations (built into
+  CNG) rather than Argon2, to avoid dependencies. Encryption is AES-256-GCM.
+- 2026-12-10: Server storage is memory only, LRU-evicted, with no expiry and
+  no reload on SIGHUP (restart after certificate renewal). Defaults: 32 MB per
+  clip, 512 MB total, 10 000 entries.
+- 2026-12-10: Copier hotkey does not send Ctrl+C; the user copies first.
+  Paster simulates Ctrl+V after fetching (configurable).
+- 2026-12-10: INI and log live next to the exe.
+- 2026-12-10: Windows 10+ only, 64-bit only.
+- Files (CF_HDROP) are deferred to v2. The payload has an entry `kind` byte
+  for them.

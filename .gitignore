@@ -1,0 +1,7 @@
+/build/
+*.o
+*.exe
+*.ini
+*.log
+*.log.1
+__pycache__/

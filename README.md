@@ -1,0 +1,158 @@
+# net-clipboard
+
+One-way clipboard transfer from an Internet-connected Windows PC to a Windows
+PC on a restricted (proxied) network, through a small server you run.
+
+- **Copier** (Internet PC): press a hotkey to send the current clipboard to the
+  server.
+- **Paster** (restricted PC): press a hotkey to fetch it from the server, put
+  it on the clipboard and paste it (Ctrl+V) into the active window.
+
+Both PCs run the same `net-clipboard.exe`; the mode is chosen on first start.
+A paster never uploads anything: it has no upload command, and the network
+layer refuses every request other than GET in paster mode.
+
+Supported content: plain text, HTML (e.g. from a browser), rich text (RTF) and
+images. Files are planned for a later version.
+
+## How it works
+
+```
+Internet PC                      server                     corporate PC
+copier --PUT encrypted clip-->  stores one clip  <--GET--  paster (via HTTP proxy)
+                                per user, in RAM
+```
+
+- Your username and password never leave your PC. From them, the program
+  derives (PBKDF2-SHA256, 600 000 iterations) a clip ID, which is sent to the
+  server, and an AES-256 key, which is not.
+- Clips are encrypted and authenticated (AES-256-GCM) before they leave the
+  copier. The server only sees random-looking bytes and cannot read or alter
+  them undetected.
+- The server keeps one clip per ID, in memory only. A new copy replaces the old
+  one. When the server's limits are reached, the least recently used clips are
+  dropped.
+- Without your exact username and password, nobody can find, read or replace
+  your clip. Pick a strong password: anyone who obtains the encrypted clip can
+  try to guess it offline.
+
+## Server setup (Linux)
+
+Build it (see [docs/building.md](docs/building.md)) or copy
+`build/net-clipboard-server` to the server. It is a single static binary.
+
+```
+net-clipboard-server [options]
+
+  -http ADDR         plain HTTP listen address, e.g. :8080
+  -https ADDR        HTTPS listen address, e.g. :443 (needs -cert and -key)
+  -cert FILE         certificate chain, e.g. /etc/letsencrypt/live/HOST/fullchain.pem
+  -key FILE          private key, e.g. /etc/letsencrypt/live/HOST/privkey.pem
+  -max-clip SIZE     largest accepted clip (default 32M)
+  -max-total SIZE    memory for all clips (default 512M)
+  -max-entries N     number of clips (default 10000)
+  -version           print version
+```
+
+At least one of `-http` and `-https` is required; both may be used at once.
+The server logs one line per request to stderr (no clip content, and only the
+first 8 characters of the clip ID).
+
+### Example: systemd with Let's Encrypt
+
+`/etc/systemd/system/net-clipboard.service`:
+
+```ini
+[Unit]
+Description=net-clipboard server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/net-clipboard-server -https :443 -cert %d/cert.pem -key %d/key.pem
+LoadCredential=cert.pem:/etc/letsencrypt/live/clip.example.com/fullchain.pem
+LoadCredential=key.pem:/etc/letsencrypt/live/clip.example.com/privkey.pem
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`LoadCredential` lets the unprivileged service read the root-only key files.
+The certificate is read at start, so restart the service after renewal, e.g.
+with `/etc/letsencrypt/renewal-hooks/deploy/net-clipboard.sh`:
+
+```sh
+#!/bin/sh
+systemctl restart net-clipboard
+```
+
+Restarting clears all stored clips; send again if needed.
+
+Check from a browser or with `curl https://clip.example.com/`: it should
+answer `net-clipboard server`.
+
+## Client setup (Windows 10 or later)
+
+1. Put `net-clipboard.exe` in a folder you can write to, e.g.
+   `%LOCALAPPDATA%\net-clipboard`. Settings (`net-clipboard.ini`) and the log
+   (`net-clipboard.log`) are kept next to the exe.
+2. Run it. On first start the settings dialog appears:
+   - **Mode**: *Copier* on the Internet PC, *Paster* on the corporate PC.
+     Choose carefully; afterwards the mode can only be changed by editing
+     `mode=` in `net-clipboard.ini` and restarting the program.
+   - **Server URL**: e.g. `https://clip.example.com` (or `https://host:8443`,
+     or `http://...`).
+   - **Username** and **password**: the same on both PCs. They are
+     case-sensitive. The password is not stored; a derived key is, protected
+     with your Windows login (DPAPI), so the INI file is useless on another
+     PC or account.
+   - **Hotkey**: default Ctrl+Alt+Shift+C (copier) or Ctrl+Alt+Shift+V
+     (paster).
+   - **Press Ctrl+V after fetching** (paster): on by default.
+3. To start it with Windows, put a shortcut to the exe in
+   `shell:startup` (Win+R, type `shell:startup`).
+
+The program uses the Windows proxy settings (the same as Edge/Internet
+Options), including PAC scripts and NTLM/Kerberos proxy login. If your company
+inspects HTTPS traffic, its certificate is trusted through the Windows
+certificate store; nothing to configure.
+
+## Usage
+
+Copier (Internet PC):
+
+1. Copy something as usual (Ctrl+C).
+2. Press **Ctrl+Alt+Shift+C**, or choose *Send clipboard* from the tray icon
+   menu. A notification confirms what was sent.
+
+Paster (corporate PC):
+
+1. Click into the place you want to paste.
+2. Press **Ctrl+Alt+Shift+V**. The clip is fetched, put on the clipboard and
+   pasted with Ctrl+V. The notification shows what was pasted and how long ago
+   it was copied.
+
+From the tray menu: *Fetch and paste* pastes into the window that was active
+before you opened the menu; *Fetch to clipboard* only fills the clipboard.
+
+The program does not paste if you switch to a different window while it is
+fetching; the content is still on the clipboard. Windows does not let it
+type into programs running as administrator; press Ctrl+V yourself there.
+Terminals that paste with Ctrl+Shift+V also need a manual paste.
+
+## Troubleshooting
+
+Open the log from the tray menu (*Open log*). It records the proxy settings in
+use, every request with its result and timing, and Windows/HTTP error details.
+It never contains clipboard content, passwords or keys.
+
+| Message | Meaning |
+|---|---|
+| no clip on the server for this username/password | Nothing sent yet, the server was restarted, or the username/password differ between the PCs. |
+| server returned HTTP 407 | The proxy refused authentication. The log shows which methods it offered. |
+| server returned HTTP 413 | The clip is larger than the server's `-max-clip`. |
+| cannot decrypt clip | The data was corrupted, or it was sent by a different program version. |
+| Hotkey unavailable | Another program uses the hotkey. Choose another one in Settings. |
