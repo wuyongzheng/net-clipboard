@@ -12,6 +12,41 @@ const char* mode_name(Mode m) {
     }
 }
 
+const char* proxy_mode_name(ProxyMode m) {
+    switch (m) {
+        case ProxyMode::Manual: return "manual";
+        case ProxyMode::None: return "none";
+        default: return "system";
+    }
+}
+
+std::string ProxyOptions::describe() const {
+    std::string s;
+    if (mode == ProxyMode::System) s = "Windows proxy settings";
+    if (mode == ProxyMode::Manual) s = "proxy " + to_utf8(address);
+    if (mode == ProxyMode::None) return "direct connection";
+    return s + (windows_auth ? ", Windows login for proxy" : ", no proxy login");
+}
+
+bool normalize_proxy_address(const std::wstring& in, std::wstring& out) {
+    std::wstring s = trim(in);
+    if (s.size() >= 7 && _wcsnicmp(s.c_str(), L"http://", 7) == 0) s = s.substr(7);
+    while (!s.empty() && s.back() == L'/') s.pop_back();
+    size_t colon = s.rfind(L':');
+    if (colon == std::wstring::npos || colon == 0 || colon + 1 == s.size()) return false;
+    for (size_t i = 0; i < colon; i++)
+        if (s[i] <= L' ' || s[i] == L'/' || s[i] == L'@') return false;
+    unsigned port = 0;
+    for (size_t i = colon + 1; i < s.size(); i++) {
+        if (s[i] < L'0' || s[i] > L'9') return false;
+        port = port * 10 + (s[i] - L'0');
+        if (port > 65535) return false;
+    }
+    if (port == 0) return false;
+    out = s;
+    return true;
+}
+
 std::wstring config_path() { return exe_dir() + L"net-clipboard.ini"; }
 
 std::wstring default_hotkey(Mode m) { return m == Mode::Copier ? L"Ctrl+Alt+Shift+C" : L"Ctrl+Alt+Shift+V"; }
@@ -34,6 +69,13 @@ void load_config(Config& c) {
     c.hotkey = get(L"hotkey");
     std::wstring paste = get(L"paste_after_fetch");
     c.paste_after_fetch = paste != L"0";
+    std::wstring proxy = get(L"proxy");
+    if (proxy == L"manual") c.proxy.mode = ProxyMode::Manual;
+    if (proxy == L"none") c.proxy.mode = ProxyMode::None;
+    c.proxy.address = get(L"proxy_address");
+    c.proxy.windows_auth = get(L"proxy_windows_auth") != L"0";
+    if (c.proxy.mode == ProxyMode::Manual && !normalize_proxy_address(c.proxy.address, c.proxy.address))
+        c.proxy.mode = ProxyMode::System;  // invalid manual address: fall back
 }
 
 bool save_config(const Config& c) {
@@ -53,7 +95,9 @@ bool save_config(const Config& c) {
     };
     bool ok = put(L"mode", from_utf8(mode_name(c.mode))) && put(L"server", c.server) &&
               put(L"username", c.username) && put(L"key", from_utf8(c.key_blob)) && put(L"hotkey", c.hotkey) &&
-              put(L"paste_after_fetch", c.paste_after_fetch ? L"1" : L"0");
+              put(L"paste_after_fetch", c.paste_after_fetch ? L"1" : L"0") &&
+              put(L"proxy", from_utf8(proxy_mode_name(c.proxy.mode))) && put(L"proxy_address", c.proxy.address) &&
+              put(L"proxy_windows_auth", c.proxy.windows_auth ? L"1" : L"0");
     WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());  // flush
     return ok;
 }

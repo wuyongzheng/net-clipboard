@@ -2,7 +2,8 @@
 // run under wine or Windows:
 //
 //   tests.exe                 unit tests (paster-mode upload guard included)
-//   tests.exe --e2e <url>     round trip through a running server (copier mode)
+//   tests.exe --e2e <host:port> <log>   round trips through a running server,
+//                                       direct and with it as manual proxy
 #include <windows.h>
 #include <objbase.h>
 
@@ -176,12 +177,42 @@ static void test_upload_guard() {
     net_lock_mode(Mode::Copier);  // must be ignored
     CHECK(net_locked_mode() == Mode::Paster);
     std::string err;
-    CHECK(!net_put_clip(L"http://127.0.0.1:1/v1/clip/x", B("data"), &err));
+    ProxyOptions direct;
+    direct.mode = ProxyMode::None;
+    CHECK(!net_put_clip(direct, L"http://127.0.0.1:1/v1/clip/x", B("data"), &err));
     CHECK(err.find("refused") != std::string::npos);
 }
 
-static int e2e(const std::wstring& server) {
-    net_lock_mode(Mode::Copier);
+static void test_proxy_address() {
+    std::wstring out;
+    CHECK(normalize_proxy_address(L" proxy.corp:8080 ", out) && out == L"proxy.corp:8080");
+    CHECK(normalize_proxy_address(L"http://10.0.0.1:3128/", out) && out == L"10.0.0.1:3128");
+    CHECK(!normalize_proxy_address(L"proxy.corp", out));
+    CHECK(!normalize_proxy_address(L"proxy.corp:", out));
+    CHECK(!normalize_proxy_address(L":8080", out));
+    CHECK(!normalize_proxy_address(L"proxy.corp:99999", out));
+    CHECK(!normalize_proxy_address(L"user@proxy:80", out));
+    CHECK(!normalize_proxy_address(L"proxy corp:80", out));
+}
+
+static void test_redact() {
+    std::string id(64, 'a');
+    std::string raw = "PUT /v1/clip/" + id + " HTTP/1.1\r\n"
+                      "Proxy-Authorization: NTLM TlRMTVNTUAADAAAAGAAYAH\r\n"
+                      "proxy-authenticate: Negotiate\r\n"
+                      "Content-Length: 80\r\n\r\n";
+    std::string r = redact_headers(raw);
+    CHECK(r.find(id) == std::string::npos);
+    CHECK(r.find("/v1/clip/aaaaaaaa... HTTP/1.1") != std::string::npos);
+    CHECK(r.find("TlRM") == std::string::npos);
+    CHECK(r.find("Proxy-Authorization: NTLM <redacted 22 chars>") != std::string::npos);
+    CHECK(r.find("proxy-authenticate: Negotiate\r\n") != std::string::npos);
+    CHECK(r.find("Content-Length: 80\r\n") != std::string::npos);
+    std::string longer(65, 'b');  // not an ID
+    CHECK(redact_headers(longer) == longer);
+}
+
+static void e2e_round_trip(const ProxyOptions& proxy, const std::wstring& server) {
     Keys k;
     std::string err;
     Bytes rnd(8);
@@ -190,32 +221,46 @@ static int e2e(const std::wstring& server) {
     std::wstring url = clip_url(server, k.id);
     Bytes blob, got, plain;
     bool not_found = false;
-    CHECK(!net_get_clip(url, got, &not_found, &err) && not_found);
+    CHECK(!net_get_clip(proxy, url, got, &not_found, &err) && not_found);
     Payload p;
     p.created_unix_ms = now_unix_ms();
     p.host = "e2e";
     p.entries.push_back({EntryKind::ClipboardFormat, "CF_UNICODETEXT", Bytes{'o', 0, 'k', 0, 0, 0}});
     CHECK(encrypt_blob(k, serialize_payload(p), blob, &err));
-    bool ok = net_put_clip(url, blob, &err);
+    bool ok = net_put_clip(proxy, url, blob, &err);
     if (!ok) printf("put: %s\n", err.c_str());
     CHECK(ok);
-    ok = net_get_clip(url, got, &not_found, &err);
+    ok = net_get_clip(proxy, url, got, &not_found, &err);
     if (!ok) printf("get: %s\n", err.c_str());
     CHECK(ok && got == blob);
     Payload q;
     CHECK(decrypt_blob(k, got, plain, &err) && parse_payload(plain, q) && q.entries.size() == 1 &&
           q.entries[0].data == p.entries[0].data);
-    return 0;
+}
+
+// addr is the server's host:port. The second pass uses the server itself as
+// a manual HTTP proxy for a fictitious host: Go's server accepts the
+// absolute-form request line that a client sends to a proxy.
+static void e2e(const std::wstring& addr) {
+    net_lock_mode(Mode::Copier);
+    ProxyOptions direct;
+    direct.mode = ProxyMode::None;
+    e2e_round_trip(direct, L"http://" + addr);
+    ProxyOptions manual;
+    manual.mode = ProxyMode::Manual;
+    manual.address = addr;
+    e2e_round_trip(manual, L"http://net-clipboard.invalid");
 }
 
 int wmain(int argc, wchar_t** argv) {
-    wchar_t tmp[MAX_PATH];
-    GetTempPathW(MAX_PATH, tmp);
-    log_init(std::wstring(tmp) + L"net-clipboard-tests.log");
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (argc == 3 && wcscmp(argv[1], L"--e2e") == 0) {
+    if (argc == 4 && wcscmp(argv[1], L"--e2e") == 0) {
+        log_init(argv[3]);
         e2e(argv[2]);
     } else if (argc == 1) {
+        wchar_t tmp[MAX_PATH];
+        GetTempPathW(MAX_PATH, tmp);
+        log_init(std::wstring(tmp) + L"net-clipboard-tests.log");
         test_hex();
         test_pbkdf2_hmac();
         test_derive_and_encrypt();
@@ -225,8 +270,10 @@ int wmain(int argc, wchar_t** argv) {
         test_dpapi();
         test_image();
         test_upload_guard();
+        test_proxy_address();
+        test_redact();
     } else {
-        printf("usage: tests.exe [--e2e <server url>]\n");
+        printf("usage: tests.exe [--e2e <server host:port> <log file>]\n");
         return 2;
     }
     printf("%d checks, %d failed\n", g_checks, g_failed);

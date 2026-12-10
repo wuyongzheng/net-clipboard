@@ -30,6 +30,18 @@ void update_mode_controls(HWND dlg, Ctx* c, Mode prev) {
         SetDlgItemTextW(dlg, IDC_HOTKEY, c->mode == Mode::Unset ? L"" : default_hotkey(c->mode).c_str());
 }
 
+ProxyMode selected_proxy_mode(HWND dlg) {
+    if (IsDlgButtonChecked(dlg, IDC_PROXY_MANUAL) == BST_CHECKED) return ProxyMode::Manual;
+    if (IsDlgButtonChecked(dlg, IDC_PROXY_NONE) == BST_CHECKED) return ProxyMode::None;
+    return ProxyMode::System;
+}
+
+void update_proxy_controls(HWND dlg) {
+    ProxyMode m = selected_proxy_mode(dlg);
+    EnableWindow(GetDlgItem(dlg, IDC_PROXY_ADDR), m == ProxyMode::Manual);
+    EnableWindow(GetDlgItem(dlg, IDC_PROXY_AUTH), m != ProxyMode::None);
+}
+
 void error(HWND dlg, int focus_id, const wchar_t* msg) {
     MessageBoxW(dlg, msg, L"net-clipboard", MB_OK | MB_ICONWARNING);
     SetFocus(GetDlgItem(dlg, focus_id));
@@ -67,7 +79,21 @@ bool on_ok(HWND dlg, Ctx* c) {
         return false;
     }
 
+    ProxyOptions proxy;
+    proxy.mode = selected_proxy_mode(dlg);
+    proxy.windows_auth = IsDlgButtonChecked(dlg, IDC_PROXY_AUTH) == BST_CHECKED;
+    std::wstring addr = trim(get_text(dlg, IDC_PROXY_ADDR));
+    if (proxy.mode == ProxyMode::Manual) {
+        if (!normalize_proxy_address(addr, proxy.address)) {
+            error(dlg, IDC_PROXY_ADDR, L"Enter the proxy as host:port, e.g. proxy.example.com:8080");
+            return false;
+        }
+    } else {
+        normalize_proxy_address(addr, proxy.address);  // keep it for later, if valid
+    }
+
     Config next = cfg;
+    next.proxy = proxy;
     next.mode = c->mode;
     next.server = server;
     next.username = user;
@@ -99,9 +125,10 @@ bool on_ok(HWND dlg, Ctx* c) {
     }
     cfg = next;
     *c->keys = keys;
-    log_info("settings saved: mode=%s server=%s username=%s hotkey=%s paste_after_fetch=%d%s", mode_name(cfg.mode),
-             to_utf8(cfg.server).c_str(), to_utf8(cfg.username).c_str(), to_utf8(cfg.hotkey).c_str(),
-             cfg.paste_after_fetch ? 1 : 0, pass.empty() ? "" : " (new key)");
+    log_info("settings saved: mode=%s server=%s username=%s hotkey=%s paste_after_fetch=%d connection=%s%s",
+             mode_name(cfg.mode), to_utf8(cfg.server).c_str(), to_utf8(cfg.username).c_str(),
+             to_utf8(cfg.hotkey).c_str(), cfg.paste_after_fetch ? 1 : 0, cfg.proxy.describe().c_str(),
+             pass.empty() ? "" : " (new key)");
     return true;
 }
 
@@ -131,6 +158,14 @@ INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                                                               : L"Required. It is not stored; a derived key is.");
             SetDlgItemTextW(dlg, IDC_HOTKEY, cfg.hotkey.c_str());
             CheckDlgButton(dlg, IDC_PASTE, cfg.paste_after_fetch ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(dlg,
+                           cfg.proxy.mode == ProxyMode::Manual ? IDC_PROXY_MANUAL
+                           : cfg.proxy.mode == ProxyMode::None ? IDC_PROXY_NONE
+                                                               : IDC_PROXY_SYSTEM,
+                           BST_CHECKED);
+            SetDlgItemTextW(dlg, IDC_PROXY_ADDR, cfg.proxy.address.c_str());
+            CheckDlgButton(dlg, IDC_PROXY_AUTH, cfg.proxy.windows_auth ? BST_CHECKED : BST_UNCHECKED);
+            update_proxy_controls(dlg);
             update_mode_controls(dlg, c, Mode::Unset);
             SetForegroundWindow(dlg);
             return TRUE;
@@ -145,6 +180,11 @@ INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                     update_mode_controls(dlg, c, prev);
                     break;
                 }
+                case IDC_PROXY_SYSTEM:
+                case IDC_PROXY_MANUAL:
+                case IDC_PROXY_NONE:
+                    update_proxy_controls(dlg);
+                    break;
                 case IDOK:
                     if (on_ok(dlg, c)) EndDialog(dlg, IDOK);
                     return TRUE;

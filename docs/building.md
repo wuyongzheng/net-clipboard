@@ -21,7 +21,9 @@ DLLs. The server is built with `CGO_ENABLED=0` as a static binary.
 make            build/net-clipboard.exe and build/net-clipboard-server
 make tests      build/tests.exe
 make check      go vet + go test, then tests.exe under wine
-make e2e        start the server on 127.0.0.1:18080 and run tests.exe --e2e against it
+make e2e        start the server on 127.0.0.1:18080 and run tests.exe --e2e against it:
+                once directly, once with the server as a manual HTTP proxy;
+                the client's HTTP log is written to build/e2e-client.log
 make clean
 ```
 
@@ -44,12 +46,15 @@ Wine uses its own prefix in `build/wineprefix` (created on first use), so
   - DPAPI
   - DIB to PNG to DIB round trip
   - the paster upload guard
-- `make e2e`: a real WinINet PUT and GET through the server.
+  - proxy address parsing
+  - log redaction of clip IDs and authentication tokens
+- `make e2e`: a real WinINet PUT and GET through the server, directly and via a
+  manual proxy.
 
 ## What needs a real Windows PC
 
 The tray UI, settings dialog, hotkeys, the clipboard itself, simulated Ctrl+V,
-the corporate proxy (PAC/NTLM) and HTTPS through a TLS-inspecting proxy are not
+the corporate proxy (PAC, NTLM on and off) and HTTPS through a TLS-inspecting proxy are not
 covered by automated tests. After changing them, check them by hand:
 
 1. Copier: copy text from a browser, send it, and check the notification and

@@ -44,6 +44,9 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
    must stay write-once and not editable in the settings dialog after first
    setup.
 2. **Never log** clipboard content, passwords or keys (client or server).
+   HTTP logging goes through `redact_headers()` and `body_summary()` in
+   `net.cpp`: clip IDs are shortened, auth tokens redacted, and clip bodies
+   reduced to their size.
 3. **No third-party code** without the owner's approval. The client uses only
    Win32/CNG/WinINet/WIC/DPAPI; the server uses only the Go standard library.
 4. The server stays content-agnostic: it never decrypts and needs no crypto
@@ -66,5 +69,12 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
   Paster simulates Ctrl+V after fetching (configurable).
 - 2026-12-10: INI and log live next to the exe.
 - 2026-12-10: Windows 10+ only, 64-bit only.
+- 2026-12-10: Proxy setting: Windows settings (default), manual
+  host:port, or none. The Windows-login (NTLM/Kerberos) proxy authentication
+  can be switched on and off. There are no proxy username/password fields
+  (not requested).
+- 2026-12-10: Every HTTP exchange is logged (headers, body summaries), for
+  diagnosis, not replay.
+- 2026-12-10: MIT license, copyright Wu Yongzheng.
 - Files (CF_HDROP) are deferred to v2. The payload has an entry `kind` byte
   for them.

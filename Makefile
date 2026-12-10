@@ -64,8 +64,10 @@ E2E_PORT ?= 18080
 e2e: tests server
 	@$(BUILD)/net-clipboard-server -http 127.0.0.1:$(E2E_PORT) 2>$(BUILD)/e2e-server.log & pid=$$!; \
 	sleep 0.5; \
-	$(WINE) $(BUILD)/tests.exe --e2e http://127.0.0.1:$(E2E_PORT); rc=$$?; \
-	kill $$pid; cat $(BUILD)/e2e-server.log; exit $$rc
+	rm -f $(BUILD)/e2e-client.log; \
+	$(WINE) $(BUILD)/tests.exe --e2e 127.0.0.1:$(E2E_PORT) 'build\e2e-client.log'; rc=$$?; \
+	kill $$pid; echo "server log:"; cat $(BUILD)/e2e-server.log; \
+	echo "client log: $(BUILD)/e2e-client.log"; exit $$rc
 
 clean:
 	rm -rf $(BUILD)

@@ -30,11 +30,11 @@ static void rotate_if_needed() {
 }
 
 static void write_line(const char* level, const char* fmt, va_list ap) {
-    char msg[4096];
+    static thread_local char msg[32768];
     vsnprintf(msg, sizeof msg, fmt, ap);
     SYSTEMTIME st;
     GetLocalTime(&st);
-    char line[4200];
+    static thread_local char line[33000];
     int n = snprintf(line, sizeof line, "%04d-%02d-%02d %02d:%02d:%02d.%03d [%s] %s\r\n", st.wYear, st.wMonth,
                      st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, level, msg);
     if (n < 0) return;

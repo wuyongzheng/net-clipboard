@@ -34,9 +34,11 @@ setting:
 - **Strictly one-way.** The corporate PC only ever downloads. It cannot upload
   clipboard content, even by mistake. This is enforced in the code, not just
   hidden in the UI (see [docs/architecture.md](docs/architecture.md#upload-guard-paster-must-never-upload)).
-- **Works through corporate proxies.** It uses the Windows proxy settings, PAC
-  scripts, NTLM/Kerberos proxy login and the company's HTTPS-inspection
-  certificate, exactly like the browser. There is nothing to configure.
+- **Works through corporate proxies.** By default it uses the Windows proxy
+  settings, PAC scripts, NTLM/Kerberos proxy login and the company's
+  HTTPS-inspection certificate, exactly like the browser, so usually there is
+  nothing to configure. A manual proxy or a direct connection can be set
+  instead.
 - **Your server, your data.** You run the small server yourself. Content is
   end-to-end encrypted with a key that only your two PCs know, and it is kept
   in memory only.
@@ -147,13 +149,26 @@ answer `net-clipboard server`.
    - **Hotkey**: default Ctrl+Alt+Shift+C (copier) or Ctrl+Alt+Shift+V
      (paster).
    - **Press Ctrl+V after fetching** (paster): on by default.
+   - **Proxy**: see below. The default is fine in most networks.
 3. To start it with Windows, put a shortcut to the exe in
    `shell:startup` (Win+R, type `shell:startup`).
 
-The program uses the Windows proxy settings (the same as Edge/Internet
-Options), including PAC scripts and NTLM/Kerberos proxy login. If your company
-inspects HTTPS traffic, its certificate is trusted through the Windows
-certificate store; nothing to configure.
+### Proxy settings
+
+| Setting | Use it when |
+|---|---|
+| **Use Windows proxy settings** (default) | The browser works. The program uses the same settings (Windows Settings > Network > Proxy), including automatic configuration (PAC/WPAD). |
+| **Manual proxy** `host:port` | You need a different proxy from the browser's, e.g. `proxy.example.com:8080`. HTTPS goes through it with CONNECT. |
+| **No proxy** | The server is reachable directly. |
+
+**Log in to the proxy with my Windows account (NTLM/Kerberos)**: on by
+default. The proxy login uses your current Windows account automatically, as
+the browser does, with no password stored. Turn it off if the proxy does not
+need a login, or if your security policy forbids sending Windows credentials
+to it. With it off, a proxy that asks for a login gets HTTP 407.
+
+If your company inspects HTTPS traffic, its certificate is trusted through the
+Windows certificate store, so there is nothing to configure for that.
 
 ## Usage
 
@@ -180,14 +195,29 @@ Terminals that paste with Ctrl+Shift+V also need a manual paste.
 
 ## Troubleshooting
 
-Open the log from the tray menu (*Open log*). It records the proxy settings in
-use, every request with its result and timing, and Windows/HTTP error details.
-It never contains clipboard content, passwords or keys.
+Open the log from the tray menu (*Open log*). It records:
+
+- the connection settings in use
+- every HTTP request and response: the request line, headers, status, response
+  headers and timing
+- Windows error details
+
+Bodies are summarized, not recorded. Encrypted clip data is never written, and
+of short text responses such as a proxy's error page only the first 1 KB is
+kept. Clip IDs are shortened, and proxy authentication tokens are replaced by
+`<redacted>`, so you can share the log when asking for help. The log never
+contains clipboard content, passwords or keys. It is rotated at 1 MB
+(`net-clipboard.log.1` keeps the previous part).
 
 | Message | Meaning |
 |---|---|
 | no clip on the server for this username/password | Nothing sent yet, the server was restarted, or the username/password differ between the PCs. |
-| server returned HTTP 407 | The proxy refused authentication. The log shows which methods it offered. |
+| server returned HTTP 407 | The proxy wants a login. Turn on *Log in to the proxy with my Windows account* in Settings. If it is already on, the proxy rejected your account; the log shows which methods it offered (`Proxy-Authenticate`). |
+| HttpSendRequest: error 12007 / 12029 | Cannot resolve or reach the server or proxy. Check the proxy setting; compare with the browser. |
 | server returned HTTP 413 | The clip is larger than the server's `-max-clip`. |
 | cannot decrypt clip | The data was corrupted, or it was sent by a different program version. |
 | Hotkey unavailable | Another program uses the hotkey. Choose another one in Settings. |
+
+## License
+
+MIT. See [LICENSE](LICENSE).

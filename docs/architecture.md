@@ -26,7 +26,7 @@ third-party code.
 | `payload.cpp` | payload (de)serialization | none |
 | `clipboard.cpp` | clipboard to/from payload entries, format allow-list | user32 clipboard |
 | `image.cpp` | CF_DIB to PNG and PNG to CF_DIB | WIC |
-| `net.cpp` | HTTP GET/PUT, proxy diagnostics, upload guard | WinINet |
+| `net.cpp` | HTTP GET/PUT, proxy options, HTTP logging, upload guard | WinINet |
 | `paste.cpp` | foreground tracking, simulated Ctrl+V | SetWinEventHook, SendInput |
 | `hotkey.cpp` | parses "Ctrl+Alt+Shift+V" | none |
 | `log.cpp` | rotating log file | none |
@@ -81,16 +81,54 @@ Defense in depth, because a mis-click on the corporate PC must not send data:
 6. The settings dialog cannot change the mode after first setup. Only editing
    the INI and restarting can.
 
+Proxy settings do not affect the guard: it runs before any connection is
+made.
+
 `tests.exe` checks that a PUT fails in paster mode without touching the
 network.
 
+### Proxy
+
+`ProxyOptions` (part of `Config`) is copied into each job:
+
+| Mode | WinINet session |
+|---|---|
+| System | `INTERNET_OPEN_TYPE_PRECONFIG`: the user's settings, including PAC and WPAD |
+| Manual | `INTERNET_OPEN_TYPE_PROXY` with a bare `host:port`, used for all protocols |
+| None | `INTERNET_OPEN_TYPE_DIRECT` |
+
+With `windows_auth` on, WinINet answers NTLM/Negotiate challenges from the
+proxy with the logged-on user's credentials (keep-alive is required for the
+NTLM handshake). If a 401 or 407 still surfaces, the request is resent at most
+twice. With `windows_auth` off, or with no proxy, the request uses
+`INTERNET_FLAG_NO_AUTH`, so no challenge is answered and a 407 is reported to
+the user.
+
 ### Logging
 
-`net-clipboard.log` next to the exe, rotated to `.log.1` at 1 MB. It logs
-start-up configuration, proxy settings, clipboard format names, sizes,
-durations, HTTP status, response headers of failed requests and Windows error
-texts. **Never** log clipboard content, passwords or keys. URLs are logged
-without most of the ID.
+`net-clipboard.log` next to the exe, rotated to `.log.1` at 1 MB. It logs:
+
+- start-up configuration and connection settings (plus the Windows proxy
+  settings when System is used)
+- clipboard format names, sizes and durations
+- Windows error texts
+- every HTTP exchange: request line and headers as sent by WinINet, a body
+  summary, response status line and headers, a body summary, and elapsed
+  time. Each 401/407 round of an authentication handshake is logged as its own
+  exchange.
+
+Body summaries never include clip data: request bodies and 200 GET responses
+are logged as just their size. Other response bodies are logged if they look
+like text, up to 1 KB, because proxy error pages explain failures.
+
+`redact_headers()` shortens every 64-hex-character run (clip ID) to 8
+characters and replaces the token in `Authorization`, `Proxy-Authorization`,
+`WWW-Authenticate` and `Proxy-Authenticate` with `<redacted N chars>`. NTLM
+messages contain user, domain and host names, and the logs are meant to be
+shareable. **Never** log clipboard content, passwords or keys.
+
+The tunnel (CONNECT) exchange with the proxy for HTTPS happens inside WinINet
+and is not visible; its failures surface as WinINet error codes.
 
 ## Server
 

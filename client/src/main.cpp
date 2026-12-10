@@ -107,6 +107,7 @@ struct Job {
     bool send;  // true: encrypt + PUT; false: GET + decrypt
     Keys keys;
     std::wstring url;
+    ProxyOptions proxy;
     Bytes plaintext;  // send only
     std::string description;
     // fetch
@@ -124,12 +125,12 @@ DWORD WINAPI job_thread(LPVOID arg) {
     DWORD start = GetTickCount();
     if (j->send) {
         Bytes blob;
-        j->ok = encrypt_blob(j->keys, j->plaintext, blob, &j->err) && net_put_clip(j->url, blob, &j->err);
+        j->ok = encrypt_blob(j->keys, j->plaintext, blob, &j->err) && net_put_clip(j->proxy, j->url, blob, &j->err);
         wipe(j->plaintext);
     } else {
         Bytes blob, plain;
         bool not_found = false;
-        j->ok = net_get_clip(j->url, blob, &not_found, &j->err) && decrypt_blob(j->keys, blob, plain, &j->err);
+        j->ok = net_get_clip(j->proxy, j->url, blob, &not_found, &j->err) && decrypt_blob(j->keys, blob, plain, &j->err);
         if (j->ok && !parse_payload(plain, j->payload)) {
             j->ok = false;
             j->err = "clip content is malformed (sent by an incompatible version?)";
@@ -197,6 +198,7 @@ void start_send() {
     j->send = true;
     j->keys = g_keys;
     j->url = clip_url(g_cfg.server, g_keys.id);
+    j->proxy = g_cfg.proxy;
     j->plaintext = serialize_payload(p);
     j->description = p.describe();
     log_info("sending %s", j->description.c_str());
@@ -210,6 +212,7 @@ void start_fetch(bool paste, HWND target) {
     j->send = false;
     j->keys = g_keys;
     j->url = clip_url(g_cfg.server, g_keys.id);
+    j->proxy = g_cfg.proxy;
     j->paste = paste;
     j->target = target;
     log_info("fetching%s", paste ? (target ? " (paste afterwards)" : " (no window to paste into)") : "");
@@ -286,6 +289,7 @@ void open_settings() {
     if (run_settings_dialog(nullptr, g_cfg, g_keys, g_keys_valid)) {
         g_keys_valid = true;
         register_hotkey();
+        net_log_proxy_settings(g_cfg.proxy);
     }
     g_in_settings = false;
 }
@@ -391,7 +395,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     net_lock_mode(g_cfg.mode);
     log_info("mode=%s server=%s username=%s", mode_name(g_cfg.mode), to_utf8(g_cfg.server).c_str(),
              to_utf8(g_cfg.username).c_str());
-    net_log_proxy_settings();
+    net_log_proxy_settings(g_cfg.proxy);
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof wc;

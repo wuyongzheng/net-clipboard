@@ -3,10 +3,13 @@
 #include <windows.h>
 #include <wininet.h>
 
+#include <cctype>
+
 #include "log.h"
 
 static volatile LONG g_mode = (LONG)Mode::Unset;
 static const size_t kMaxResponse = 64 * 1024 * 1024;
+static const size_t kMaxLoggedBody = 1024;
 
 void net_lock_mode(Mode m) {
     LONG prev = InterlockedCompareExchange(&g_mode, (LONG)m, (LONG)Mode::Unset);
@@ -20,6 +23,62 @@ std::wstring clip_url(const std::wstring& server, const Bytes& id) {
     std::wstring base = server;
     while (!base.empty() && base.back() == L'/') base.pop_back();
     return base + L"/v1/clip/" + from_utf8(hex_encode(id));
+}
+
+// ---- log redaction -----------------------------------------------------------
+
+static bool is_hex(char c) { return isxdigit((unsigned char)c) != 0; }
+
+// Shortens every run of exactly 64 hex characters (a clip ID) to its first 8.
+static std::string shorten_ids(const std::string& s) {
+    std::string out;
+    size_t i = 0;
+    while (i < s.size()) {
+        size_t j = i;
+        while (j < s.size() && is_hex(s[j])) j++;
+        if (j - i == 64) {
+            out += s.substr(i, 8) + "...";
+        } else {
+            out += s.substr(i, j - i);
+        }
+        if (j < s.size()) out += s[j];
+        i = j + 1;
+    }
+    return out;
+}
+
+static bool starts_with_nocase(const std::string& s, const char* prefix) {
+    size_t n = strlen(prefix);
+    return s.size() >= n && _strnicmp(s.c_str(), prefix, n) == 0;
+}
+
+std::string redact_headers(const std::string& raw) {
+    static const char* auth_headers[] = {"authorization:", "proxy-authorization:", "www-authenticate:",
+                                         "proxy-authenticate:"};
+    std::string out;
+    size_t pos = 0;
+    while (pos < raw.size()) {
+        size_t eol = raw.find('\n', pos);
+        std::string line = raw.substr(pos, eol == std::string::npos ? std::string::npos : eol - pos);
+        pos = eol == std::string::npos ? raw.size() : eol + 1;
+        bool cr = !line.empty() && line.back() == '\r';
+        if (cr) line.pop_back();
+        for (const char* h : auth_headers) {
+            if (!starts_with_nocase(line, h)) continue;
+            // "Name: Scheme token" -> "Name: Scheme <redacted N chars>"
+            size_t scheme = line.find_first_not_of(' ', strlen(h));
+            size_t space = scheme == std::string::npos ? std::string::npos : line.find(' ', scheme);
+            if (space != std::string::npos) {
+                size_t token = line.size() - space - 1;
+                line = line.substr(0, space) + " <redacted " + std::to_string(token) + " chars>";
+            }
+            break;
+        }
+        out += shorten_ids(line);
+        if (cr) out += '\r';
+        if (eol != std::string::npos) out += '\n';
+    }
+    return out;
 }
 
 namespace {
@@ -53,6 +112,38 @@ std::string query_string(HINTERNET req, DWORD info) {
     return to_utf8(buf);
 }
 
+// Indents raw CRLF headers for the log, dropping the trailing blank line.
+std::string indent(const std::string& raw) {
+    std::string r = redact_headers(raw), out;
+    size_t pos = 0;
+    while (pos < r.size()) {
+        size_t eol = r.find("\r\n", pos);
+        std::string line = r.substr(pos, eol == std::string::npos ? std::string::npos : eol - pos);
+        pos = eol == std::string::npos ? r.size() : eol + 2;
+        if (!line.empty()) out += "\r\n    " + line;
+    }
+    return out.empty() ? "\r\n    (not available)" : out;
+}
+
+std::string body_summary(const Bytes& b, bool clip) {
+    if (b.empty()) return "(empty)";
+    if (clip) return std::to_string(b.size()) + " bytes of encrypted clip data (not logged)";
+    size_t text = 0;
+    for (uint8_t c : b) text += (c >= 0x20 || c == '\r' || c == '\n' || c == '\t') && c != 0x7f;
+    if (text < b.size() * 95 / 100)
+        return std::to_string(b.size()) + " bytes of binary data (not logged)";
+    std::string s(b.begin(), b.begin() + (b.size() > kMaxLoggedBody ? kMaxLoggedBody : b.size()));
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
+    std::string out = shorten_ids(s), indented;
+    for (char c : out) {
+        if (c == '\r') continue;
+        indented += c == '\n' ? std::string("\r\n    ") : std::string(1, c);
+    }
+    if (b.size() > kMaxLoggedBody)
+        indented += "\r\n    ... (" + std::to_string(b.size()) + " bytes total, rest not logged)";
+    return std::to_string(b.size()) + " bytes:\r\n    " + indented;
+}
+
 bool read_all(HINTERNET req, Bytes& out, size_t limit, std::string* err) {
     out.clear();
     uint8_t buf[65536];
@@ -71,9 +162,28 @@ bool read_all(HINTERNET req, Bytes& out, size_t limit, std::string* err) {
     }
 }
 
+HINTERNET open_session(const ProxyOptions& proxy, std::string* err) {
+    HINTERNET s = nullptr;
+    const wchar_t* ua = L"net-clipboard/" NC_VERSION;
+    switch (proxy.mode) {
+        case ProxyMode::System:
+            s = InternetOpenW(ua, INTERNET_OPEN_TYPE_PRECONFIG, nullptr, nullptr, 0);
+            break;
+        case ProxyMode::Manual:
+            // A bare host:port is used for all protocols (HTTPS via CONNECT).
+            s = InternetOpenW(ua, INTERNET_OPEN_TYPE_PROXY, proxy.address.c_str(), L"", 0);
+            break;
+        case ProxyMode::None:
+            s = InternetOpenW(ua, INTERNET_OPEN_TYPE_DIRECT, nullptr, nullptr, 0);
+            break;
+    }
+    if (!s && err) *err = last_error("InternetOpen");
+    return s;
+}
+
 // Performs one request. *status receives the final HTTP status.
-bool request(const wchar_t* verb, const std::wstring& url, const Bytes* body, DWORD* status, Bytes& resp,
-             std::string* err) {
+bool request(const ProxyOptions& proxy, const wchar_t* verb, const std::wstring& url, const Bytes* body,
+             DWORD* status, Bytes& resp, std::string* err) {
     // Upload guard (see net.h).
     if (wcscmp(verb, L"GET") != 0 && net_locked_mode() != Mode::Copier) {
         log_error("REFUSED %ls request: this program is in %s mode and never uploads", verb,
@@ -82,6 +192,7 @@ bool request(const wchar_t* verb, const std::wstring& url, const Bytes* body, DW
         return false;
     }
 
+    std::string loggable_url = shorten_ids(to_utf8(url));
     wchar_t host[256] = {}, path[2048] = {};
     URL_COMPONENTSW uc{};
     uc.dwStructSize = sizeof uc;
@@ -100,11 +211,8 @@ bool request(const wchar_t* verb, const std::wstring& url, const Bytes* body, DW
     }
 
     Handle session, conn, req;
-    session.h = InternetOpenW(L"net-clipboard/" NC_VERSION, INTERNET_OPEN_TYPE_PRECONFIG, nullptr, nullptr, 0);
-    if (!session.h) {
-        if (err) *err = last_error("InternetOpen");
-        return false;
-    }
+    session.h = open_session(proxy, err);
+    if (!session.h) return false;
     DWORD connect_timeout = 30000, io_timeout = 300000;
     InternetSetOptionW(session.h, INTERNET_OPTION_CONNECT_TIMEOUT, &connect_timeout, sizeof connect_timeout);
     InternetSetOptionW(session.h, INTERNET_OPTION_SEND_TIMEOUT, &io_timeout, sizeof io_timeout);
@@ -118,6 +226,8 @@ bool request(const wchar_t* verb, const std::wstring& url, const Bytes* body, DW
     DWORD flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_PRAGMA_NOCACHE |
                   INTERNET_FLAG_NO_COOKIES | INTERNET_FLAG_NO_UI | INTERNET_FLAG_KEEP_CONNECTION;
     if (https) flags |= INTERNET_FLAG_SECURE;
+    // Without Windows login, do not answer any authentication challenge.
+    if (!proxy.windows_auth || proxy.mode == ProxyMode::None) flags |= INTERNET_FLAG_NO_AUTH;
     static const wchar_t* accept[] = {L"*/*", nullptr};
     req.h = HttpOpenRequestW(conn.h, verb, path, nullptr, nullptr, accept, flags, 0);
     if (!req.h) {
@@ -126,12 +236,21 @@ bool request(const wchar_t* verb, const std::wstring& url, const Bytes* body, DW
     }
 
     const wchar_t* headers = body ? L"Content-Type: application/octet-stream\r\n" : nullptr;
+    std::string req_body = body ? body_summary(*body, true) : "(none)";
+    bool is_get = wcscmp(verb, L"GET") == 0;
     // WinINet normally completes NTLM/Negotiate proxy authentication by
     // itself; if a 401/407 still surfaces, resend a couple of times.
     for (int attempt = 1;; attempt++) {
+        log_info("HTTP request %d: %ls %s (%s)", attempt, verb, loggable_url.c_str(), proxy.describe().c_str());
+        DWORD start = GetTickCount();
         if (!HttpSendRequestW(req.h, headers, headers ? (DWORD)-1 : 0, body ? (LPVOID)body->data() : nullptr,
                               body ? (DWORD)body->size() : 0)) {
             if (err) *err = last_error("HttpSendRequest");
+            log_error("HTTP request %d failed after %lu ms: %s\r\n  request headers:%s\r\n  request body: %s",
+                      attempt, (unsigned long)(GetTickCount() - start), err ? err->c_str() : "",
+                      indent(query_string(req.h, HTTP_QUERY_RAW_HEADERS_CRLF | HTTP_QUERY_FLAG_REQUEST_HEADERS))
+                          .c_str(),
+                      req_body.c_str());
             return false;
         }
         DWORD code = 0, len = sizeof code;
@@ -140,30 +259,34 @@ bool request(const wchar_t* verb, const std::wstring& url, const Bytes* body, DW
             return false;
         }
         *status = code;
-        if ((code == 407 || code == 401) && attempt < 3) {
-            log_info("got HTTP %lu (attempt %d), %s: %s; retrying", (unsigned long)code, attempt,
-                     code == 407 ? "Proxy-Authenticate" : "WWW-Authenticate",
-                     query_string(req.h, code == 407 ? HTTP_QUERY_PROXY_AUTHENTICATE : HTTP_QUERY_WWW_AUTHENTICATE)
-                         .c_str());
-            Bytes drain;
-            read_all(req.h, drain, kMaxResponse, nullptr);
+        std::string read_err;
+        bool read_ok = read_all(req.h, resp, kMaxResponse, &read_err);
+        bool clip = is_get && code == 200;
+        log_info("HTTP exchange %d (%lu ms):\r\n  request headers:%s\r\n  request body: %s\r\n  response headers:%s"
+                 "\r\n  response body: %s",
+                 attempt, (unsigned long)(GetTickCount() - start),
+                 indent(query_string(req.h, HTTP_QUERY_RAW_HEADERS_CRLF | HTTP_QUERY_FLAG_REQUEST_HEADERS)).c_str(),
+                 req_body.c_str(), indent(query_string(req.h, HTTP_QUERY_RAW_HEADERS_CRLF)).c_str(),
+                 read_ok ? body_summary(resp, clip).c_str() : ("read failed: " + read_err).c_str());
+        if (!read_ok) {
+            if (err) *err = read_err;
+            return false;
+        }
+        if ((code == 407 || code == 401) && attempt < 3 && proxy.windows_auth && proxy.mode != ProxyMode::None) {
+            log_info("authentication requested (HTTP %lu); retrying", (unsigned long)code);
             continue;
         }
-        break;
+        return true;
     }
-    if (*status != 200 && *status != 204 && *status != 404) {
-        std::string hdrs = query_string(req.h, HTTP_QUERY_RAW_HEADERS_CRLF);
-        log_error("%ls %s -> HTTP %lu; response headers:\r\n%s", verb, to_utf8(url.substr(0, url.size() - 56)).c_str(),
-                  (unsigned long)*status, hdrs.c_str());
-    }
-    return read_all(req.h, resp, kMaxResponse, err);
 }
 
-std::string http_error(DWORD status, const Bytes& resp) {
+std::string http_error(DWORD status, const Bytes& resp, const ProxyOptions& proxy) {
     std::string body(resp.begin(), resp.begin() + (resp.size() > 200 ? 200 : resp.size()));
     while (!body.empty() && (body.back() == '\n' || body.back() == '\r')) body.pop_back();
     std::string s = "server returned HTTP " + std::to_string(status);
-    if (status == 407) s += " (proxy authentication failed)";
+    if (status == 407)
+        s += proxy.windows_auth ? " (proxy authentication failed)"
+                                : " (proxy requires login; enable Windows login for the proxy in Settings)";
     if (status == 413) s += " (clip too large for the server)";
     if (!body.empty() && body.find('<') == std::string::npos) s += ": " + body;
     return s;
@@ -171,7 +294,7 @@ std::string http_error(DWORD status, const Bytes& resp) {
 
 }  // namespace
 
-bool net_put_clip(const std::wstring& url, const Bytes& blob, std::string* err) {
+bool net_put_clip(const ProxyOptions& proxy, const std::wstring& url, const Bytes& blob, std::string* err) {
     if (net_locked_mode() != Mode::Copier) {
         log_error("REFUSED upload: this program is in %s mode", mode_name(net_locked_mode()));
         if (err) *err = "refused: upload is disabled in this mode";
@@ -179,31 +302,34 @@ bool net_put_clip(const std::wstring& url, const Bytes& blob, std::string* err) 
     }
     DWORD status = 0;
     Bytes resp;
-    if (!request(L"PUT", url, &blob, &status, resp, err)) return false;
+    if (!request(proxy, L"PUT", url, &blob, &status, resp, err)) return false;
     if (status != 204 && status != 200) {
-        if (err) *err = http_error(status, resp);
+        if (err) *err = http_error(status, resp, proxy);
         return false;
     }
     return true;
 }
 
-bool net_get_clip(const std::wstring& url, Bytes& blob, bool* not_found, std::string* err) {
+bool net_get_clip(const ProxyOptions& proxy, const std::wstring& url, Bytes& blob, bool* not_found,
+                  std::string* err) {
     *not_found = false;
     DWORD status = 0;
-    if (!request(L"GET", url, nullptr, &status, blob, err)) return false;
+    if (!request(proxy, L"GET", url, nullptr, &status, blob, err)) return false;
     if (status == 404) {
         *not_found = true;
         if (err) *err = "no clip on the server for this username/password";
         return false;
     }
     if (status != 200) {
-        if (err) *err = http_error(status, blob);
+        if (err) *err = http_error(status, blob, proxy);
         return false;
     }
     return true;
 }
 
-void net_log_proxy_settings() {
+void net_log_proxy_settings(const ProxyOptions& proxy) {
+    log_info("connection: %s", proxy.describe().c_str());
+    if (proxy.mode != ProxyMode::System) return;
     INTERNET_PER_CONN_OPTIONW opts[4] = {};
     opts[0].dwOption = INTERNET_PER_CONN_FLAGS;
     opts[1].dwOption = INTERNET_PER_CONN_PROXY_SERVER;
@@ -215,7 +341,7 @@ void net_log_proxy_settings() {
     list.pOptions = opts;
     DWORD size = sizeof list;
     if (!InternetQueryOptionW(nullptr, INTERNET_OPTION_PER_CONNECTION_OPTION, &list, &size)) {
-        log_error("cannot query proxy settings: %s", win_error_message(GetLastError()).c_str());
+        log_error("cannot query Windows proxy settings: %s", win_error_message(GetLastError()).c_str());
         return;
     }
     DWORD f = opts[0].Value.dwValue;
@@ -225,8 +351,9 @@ void net_log_proxy_settings() {
     if (f & PROXY_TYPE_AUTO_PROXY_URL) flags += " pac";
     if (f & PROXY_TYPE_AUTO_DETECT) flags += " auto-detect";
     auto str = [](LPWSTR p) { return p ? to_utf8(p) : std::string("(none)"); };
-    log_info("proxy settings:%s; server=%s; bypass=%s; pac=%s", flags.c_str(), str(opts[1].Value.pszValue).c_str(),
-             str(opts[2].Value.pszValue).c_str(), str(opts[3].Value.pszValue).c_str());
+    log_info("Windows proxy settings:%s; server=%s; bypass=%s; pac=%s", flags.c_str(),
+             str(opts[1].Value.pszValue).c_str(), str(opts[2].Value.pszValue).c_str(),
+             str(opts[3].Value.pszValue).c_str());
     for (int i = 1; i < 4; i++)
         if (opts[i].Value.pszValue) GlobalFree(opts[i].Value.pszValue);
 }
