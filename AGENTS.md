@@ -31,6 +31,11 @@ make check      # go vet/test + client unit tests under wine
 make e2e        # client <-> server round trip under wine
 ```
 
+Two client toolchains are supported: MinGW-w64 (`Makefile`, used here) and
+MSVC (`Makefile.msvc`, NMAKE on Windows; it cannot be run here). When adding a
+source file, add it to **both** makefiles. Write portable C++17: guard
+compiler-specific extensions with `#if`.
+
 Go is at `/usr/local/go/bin/go`; the Makefile finds it even if `PATH` lacks it.
 Run `make check` (and `make e2e` when touching net/crypto/payload) before
 committing. No display is available here, so GUI behavior (tray, dialog,
@@ -75,6 +80,8 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
   (not requested).
 - 2026-12-10: Every HTTP exchange is logged (headers, body summaries), for
   diagnosis, not replay.
+- 2026-12-10: Client builds with both MinGW-w64 (GNU make) and MSVC (NMAKE,
+  `Makefile.msvc`, output in `build\msvc`). Both link the runtime statically.
 - 2026-12-10: MIT license, copyright Wu Yongzheng.
 - Files (CF_HDROP) are deferred to v2. The payload has an entry `kind` byte
   for them.

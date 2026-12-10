@@ -1,5 +1,7 @@
 #include "settings.h"
 
+#include <cwctype>
+
 #include "../res/resource.h"
 #include "hotkey.h"
 #include "log.h"

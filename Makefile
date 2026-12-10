@@ -1,4 +1,6 @@
-# Build everything from Linux. See docs/building.md.
+# Build with MinGW-w64 and GNU make: on Linux (cross-compiling) or on Windows
+# in an MSYS2 MINGW64 shell (make CXX=g++ WINDRES=windres). For Microsoft C++
+# Build Tools use Makefile.msvc instead. See docs/building.md.
 #
 #   make            client exe + server binary
 #   make check      server tests + client unit tests (under wine)

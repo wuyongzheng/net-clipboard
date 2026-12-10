@@ -74,8 +74,8 @@ void notify(bool error, const std::string& title, const std::string& text) {
     tray_fill(nid);
     nid.uFlags = NIF_INFO;
     nid.dwInfoFlags = error ? NIIF_ERROR : NIIF_INFO;
-    wcsncpy(nid.szInfoTitle, from_utf8(title).c_str(), ARRAYSIZE(nid.szInfoTitle) - 1);
-    wcsncpy(nid.szInfo, from_utf8(text).c_str(), ARRAYSIZE(nid.szInfo) - 1);
+    lstrcpynW(nid.szInfoTitle, from_utf8(title).c_str(), ARRAYSIZE(nid.szInfoTitle));
+    lstrcpynW(nid.szInfo, from_utf8(text).c_str(), ARRAYSIZE(nid.szInfo));
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 

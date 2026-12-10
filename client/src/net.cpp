@@ -4,6 +4,7 @@
 #include <wininet.h>
 
 #include <cctype>
+#include <cstring>
 
 #include "log.h"
 

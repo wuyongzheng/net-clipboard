@@ -1,21 +1,30 @@
 # Building and testing
 
-Everything builds on Linux.
+The Windows client builds with either toolchain, from the same sources:
 
-## Requirements
+| Toolchain | Where | Build file | Output |
+|---|---|---|---|
+| MinGW-w64 + GNU make | Linux (cross-compile), or Windows in an MSYS2 MINGW64 shell | `Makefile` | `build/` |
+| Microsoft C++ Build Tools (MSVC) + NMAKE | Windows | `Makefile.msvc` | `build\msvc\` |
+
+Both produce a self-contained `net-clipboard.exe`: the C/C++ runtime is linked
+statically (`-static` / `/MT`) and only Windows system DLLs are used. There are
+no third-party libraries. The server is Go (standard library only) and builds
+anywhere Go runs; it is built with `CGO_ENABLED=0` as a static binary.
+
+Keep the code compilable with both: no GCC- or MSVC-only extensions outside
+`#if` guards (see `NC_PRINTF` in `client/src/log.h`).
+
+## MinGW-w64 (GNU make)
+
+Requirements:
 
 | Tool | Used for |
 |---|---|
 | `x86_64-w64-mingw32-g++`, `x86_64-w64-mingw32-windres` (mingw-w64) | Windows client |
 | Go 1.22 or newer (`go` in `PATH`, or `/usr/local/go/bin/go`) | server |
-| wine (64-bit) | running client tests |
+| wine (64-bit), Linux only | running client tests |
 | python3 | only for regenerating icons |
-
-There are no third-party libraries. The client links only Windows system
-libraries, statically with the MinGW runtime, so `net-clipboard.exe` needs no
-DLLs. The server is built with `CGO_ENABLED=0` as a static binary.
-
-## Make targets
 
 ```
 make            build/net-clipboard.exe and build/net-clipboard-server
@@ -27,8 +36,36 @@ make e2e        start the server on 127.0.0.1:18080 and run tests.exe --e2e agai
 make clean
 ```
 
-Wine uses its own prefix in `build/wineprefix` (created on first use), so
-`~/.wine` is not touched. Override `WINEPREFIX` or `E2E_PORT` if needed.
+On Linux, wine uses its own prefix in `build/wineprefix` (created on first
+use), so `~/.wine` is not touched. Override `WINEPREFIX` or `E2E_PORT` if
+needed.
+
+On Windows with MSYS2 (`pacman -S make mingw-w64-x86_64-gcc`), run in the
+MINGW64 shell and use the native tool names, e.g.
+`make client tests CXX=g++ WINDRES=windres`, then run `build/tests.exe`
+directly.
+
+## Microsoft C++ Build Tools (NMAKE)
+
+Requirements: "Desktop development with C++" from Visual Studio 2019 or
+later, or the standalone Build Tools, with a Windows 10/11 SDK. Go is
+optional; it is only needed for the server targets.
+
+Open an **x64 Native Tools Command Prompt for VS** in the repository root:
+
+```
+nmake /f Makefile.msvc                build\msvc\net-clipboard.exe
+nmake /f Makefile.msvc tests          build\msvc\tests.exe
+nmake /f Makefile.msvc check-client   run the client unit tests
+nmake /f Makefile.msvc check          client unit tests + go vet/test (needs Go)
+nmake /f Makefile.msvc e2e            round trip against a local Windows build of the server (needs Go)
+nmake /f Makefile.msvc server         cross-compile the Linux server (needs Go)
+nmake /f Makefile.msvc clean
+```
+
+NMAKE has no automatic header dependency tracking, so every object depends on
+every header. A header change rebuilds the whole client, which takes a few
+seconds.
 
 ## What the tests cover
 

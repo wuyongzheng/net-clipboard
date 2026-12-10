@@ -133,7 +133,8 @@ answer `net-clipboard server`.
 
 ## Client setup (Windows 10 or later)
 
-1. Put `net-clipboard.exe` in a folder you can write to, e.g.
+1. Build `net-clipboard.exe` with MinGW-w64 or Microsoft C++ Build Tools (see
+   [docs/building.md](docs/building.md)). Put it in a folder you can write to, e.g.
    `%LOCALAPPDATA%\net-clipboard`. Settings (`net-clipboard.ini`) and the log
    (`net-clipboard.log`) are kept next to the exe.
 2. Run it. On first start the settings dialog appears:

@@ -1,0 +1,86 @@
+# Build the Windows client with Microsoft C++ Build Tools (MSVC) and NMAKE.
+# See docs/building.md.
+#
+# Run from the repository root in an "x64 Native Tools Command Prompt for VS":
+#
+#   nmake /f Makefile.msvc            build\msvc\net-clipboard.exe
+#   nmake /f Makefile.msvc tests      build\msvc\tests.exe
+#   nmake /f Makefile.msvc check-client   run the client unit tests
+#   nmake /f Makefile.msvc check      client unit tests + go vet/test (needs Go)
+#   nmake /f Makefile.msvc e2e        client <-> server round trip (needs Go)
+#   nmake /f Makefile.msvc server     Linux server binary build\msvc\net-clipboard-server (needs Go)
+#   nmake /f Makefile.msvc clean
+#
+# The GNU Makefile is the MinGW equivalent; both build the same sources.
+
+CXX      = cl
+RC       = rc
+LINK     = link
+GO       = go
+BUILD    = build\msvc
+OBJ      = $(BUILD)\obj
+E2E_PORT = 18080
+
+# /MT links the C/C++ runtime statically, so the exe needs no VC++ redistributable.
+CXXFLAGS = /nologo /std:c++17 /O2 /W3 /EHsc /MT /utf-8 /permissive- /Zc:__cplusplus \
+           /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /DNOMINMAX
+# The manifest is embedded through app.rc, so the linker must not add one.
+LDFLAGS  = /nologo /MANIFEST:NO /OPT:REF /OPT:ICF
+LIBS     = bcrypt.lib crypt32.lib wininet.lib ole32.lib oleaut32.lib uuid.lib windowscodecs.lib \
+           shell32.lib comctl32.lib user32.lib gdi32.lib
+
+CORE_OBJS = $(OBJ)\util.obj $(OBJ)\log.obj $(OBJ)\crypto.obj $(OBJ)\payload.obj $(OBJ)\image.obj \
+            $(OBJ)\net.obj $(OBJ)\config.obj $(OBJ)\hotkey.obj
+APP_OBJS  = $(CORE_OBJS) $(OBJ)\clipboard.obj $(OBJ)\paste.obj $(OBJ)\settings.obj $(OBJ)\main.obj
+TEST_OBJS = $(CORE_OBJS) $(OBJ)\test_main.obj
+
+all: client
+
+client: $(BUILD)\net-clipboard.exe
+
+tests: $(BUILD)\tests.exe
+
+$(BUILD)\net-clipboard.exe: $(OBJ) $(APP_OBJS) $(OBJ)\app.res
+	$(LINK) $(LDFLAGS) /SUBSYSTEM:WINDOWS /OUT:$@ $(APP_OBJS) $(OBJ)\app.res $(LIBS)
+
+$(BUILD)\tests.exe: $(OBJ) $(TEST_OBJS)
+	$(LINK) $(LDFLAGS) /SUBSYSTEM:CONSOLE /OUT:$@ $(TEST_OBJS) $(LIBS)
+
+# NMAKE has no automatic header dependencies: rebuild on any header change.
+$(APP_OBJS) $(OBJ)\test_main.obj: client\src\*.h client\res\resource.h
+
+{client\src}.cpp{$(OBJ)}.obj::
+	$(CXX) $(CXXFLAGS) /c /Fo$(OBJ)\ $<
+
+{client\tests}.cpp{$(OBJ)}.obj::
+	$(CXX) $(CXXFLAGS) /c /Fo$(OBJ)\ $<
+
+$(OBJ)\app.res: client\res\app.rc client\res\resource.h client\res\app.manifest \
+                client\res\copier.ico client\res\paster.ico
+	$(RC) /I client\res /fo $@ client\res\app.rc
+
+$(OBJ):
+	if not exist $(OBJ) mkdir $(OBJ)
+
+check-client: tests
+	$(BUILD)\tests.exe
+
+check: check-client
+	cd server && $(GO) vet ./... && $(GO) test ./...
+
+# The server normally runs on Linux; this cross-compiles it.
+server: $(OBJ)
+	cd server && set GOOS=linux&& set GOARCH=amd64&& set CGO_ENABLED=0&& $(GO) build -trimpath -ldflags=-s -o ..\$(BUILD)\net-clipboard-server .
+
+# Runs a Windows build of the server in the background for the round trip.
+e2e: tests
+	cd server && $(GO) build -o ..\$(BUILD)\e2e-server.exe .
+	start "net-clipboard e2e server" /b cmd /c "$(BUILD)\e2e-server.exe -http 127.0.0.1:$(E2E_PORT) 2> $(BUILD)\e2e-server.log"
+	ping -n 2 127.0.0.1 >nul
+	$(BUILD)\tests.exe --e2e 127.0.0.1:$(E2E_PORT) $(BUILD)\e2e-client.log || (taskkill /f /im e2e-server.exe >nul & exit 1)
+	taskkill /f /im e2e-server.exe >nul
+	type $(BUILD)\e2e-server.log
+	@echo client log: $(BUILD)\e2e-client.log
+
+clean:
+	if exist $(BUILD) rmdir /s /q $(BUILD)
