@@ -19,7 +19,7 @@ third-party code.
 
 | Module | Responsibility | Windows API |
 |---|---|---|
-| `main.cpp` | tray icon, menu, hotkey, notifications, job dispatch | Shell_NotifyIcon, RegisterHotKey |
+| `main.cpp` | tray icon, menu, hotkey, notifications, job dispatch, interception dialog | Shell_NotifyIcon, RegisterHotKey, TaskDialogIndirect |
 | `settings.cpp` | settings dialog, key derivation on OK | dialog resource |
 | `config.cpp` | INI next to the exe; DPAPI-protected keys | GetPrivateProfileString |
 | `crypto.cpp` | PBKDF2, HMAC, AES-GCM, random, DPAPI | CNG (bcrypt), crypt32 |
@@ -104,6 +104,27 @@ twice. With `windows_auth` off, or with no proxy, the request uses
 `INTERNET_FLAG_NO_AUTH`, so no challenge is answered and a 407 is reported to
 the user.
 
+### Interception (proxy confirmation pages)
+
+Some proxies answer the first request to an unfamiliar site with a redirect
+to a page where the user must click "agree". The client deliberately does not
+automate this:
+
+1. `net.cpp` sends requests with `INTERNET_FLAG_NO_AUTO_REDIRECT`. A response
+   without the server's `X-Net-Clipboard` header (other than 407) becomes
+   `NetStatus::Intercepted`. The log line includes the status and any
+   `Location`.
+2. `main.cpp` (`show_intercepted_dialog`) shows a TaskDialog with *Open in
+   browser*. This opens the **server URL from the settings**, never a URL
+   from the response, so nothing injected on the network path gets opened.
+   The browser goes through the proxy's flow and ends on the server's root
+   page.
+3. The user retries with the hotkey. There is no automatic retry, because the
+   paste target may have changed by then.
+
+Only one such dialog is shown at a time. Detection is generic: no proxy
+addresses or page names are in the code.
+
 ### Logging
 
 `net-clipboard.log` next to the exe, rotated to `.log.1` at 1 MB. It logs:
@@ -118,7 +139,7 @@ the user.
   exchange.
 
 Body summaries never include clip data: request bodies and 200 GET responses
-are logged as just their size. Other response bodies are logged if they look
+carrying the server's marker header are logged as just their size. Other response bodies are logged if they look
 like text, up to 1 KB, because proxy error pages explain failures.
 
 `redact_headers()` shortens every 64-hex-character run (clip ID) to 8
@@ -139,7 +160,8 @@ and is not visible; its failures surface as WinINet error codes.
   or `-max-entries`; it never evicts the entry just written. `Get` also
   counts as use.
 - `handler.go`: routes using Go 1.22 method patterns (which produce 405
-  automatically), ID validation, body size limit, and request logging.
+  automatically), the `X-Net-Clipboard` marker on every response, ID
+  validation, body size limit, and request logging.
 - `main.go`: flags; HTTP and/or HTTPS listeners sharing one store. The
   certificate is read only at start-up.
 

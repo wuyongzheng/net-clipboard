@@ -56,7 +56,12 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
    Win32/CNG/WinINet/WIC/DPAPI; the server uses only the Go standard library.
 4. The server stays content-agnostic: it never decrypts and needs no crypto
    beyond TLS.
-5. Clipboard formats are allow-listed (see docs/protocol.md). Do not
+5. **Proxy interception stays generic and manual.** The server marks every
+   response with `X-Net-Clipboard` and never redirects; the client never
+   follows redirects, never automates a proxy's confirmation page, and only
+   opens the configured server URL in the browser. Never hard-code anything
+   about a particular proxy (addresses, page names).
+6. Clipboard formats are allow-listed (see docs/protocol.md). Do not
    transfer arbitrary formats: handles and OLE formats do not survive a
    transfer.
 
@@ -82,6 +87,11 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
   diagnosis, not replay.
 - 2026-12-10: Client builds with both MinGW-w64 (GNU make) and MSVC (NMAKE,
   `Makefile.msvc`, output in `build\msvc`). Both link the runtime statically.
+- 2026-12-11: Proxy confirmation pages (302 to an "agree" page on first
+  access) are detected by the missing marker header and shown in a dialog
+  that opens the server URL in the browser. The owner confirmed in a real
+  corporate network that confirming once in the browser makes later requests
+  work.
 - 2026-12-10: MIT license, copyright Wu Yongzheng.
 - Files (CF_HDROP) are deferred to v2. The payload has an entry `kind` byte
   for them.

@@ -62,6 +62,9 @@ func do(t *testing.T, h http.Handler, method, path string, body []byte) (int, []
 	req := httptest.NewRequest(method, path, r)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
+	if rec.Header().Get(MarkerHeader) != "1" {
+		t.Errorf("%s %s: status %d without %s header", method, path, rec.Code, MarkerHeader)
+	}
 	return rec.Code, rec.Body.Bytes(), rec.Header()
 }
 

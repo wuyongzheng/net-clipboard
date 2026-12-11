@@ -11,6 +11,7 @@
 static volatile LONG g_mode = (LONG)Mode::Unset;
 static const size_t kMaxResponse = 64 * 1024 * 1024;
 static const size_t kMaxLoggedBody = 1024;
+static const wchar_t kMarkerHeader[] = L"X-Net-Clipboard";
 
 void net_lock_mode(Mode m) {
     LONG prev = InterlockedCompareExchange(&g_mode, (LONG)m, (LONG)Mode::Unset);
@@ -113,6 +114,14 @@ std::string query_string(HINTERNET req, DWORD info) {
     return to_utf8(buf);
 }
 
+// True if the response carries the server's marker header.
+bool has_marker(HINTERNET req) {
+    wchar_t buf[64];
+    lstrcpynW(buf, kMarkerHeader, 64);
+    DWORD len = sizeof buf;
+    return HttpQueryInfoW(req, HTTP_QUERY_CUSTOM, buf, &len, nullptr) != FALSE;
+}
+
 // Indents raw CRLF headers for the log, dropping the trailing blank line.
 std::string indent(const std::string& raw) {
     std::string r = redact_headers(raw), out;
@@ -182,9 +191,16 @@ HINTERNET open_session(const ProxyOptions& proxy, std::string* err) {
     return s;
 }
 
-// Performs one request. *status receives the final HTTP status.
+struct Response {
+    DWORD status = 0;
+    bool from_server = false;  // carries the marker header
+    std::string location;      // Location header of a redirect, for the log
+    Bytes body;
+};
+
+// Performs one request.
 bool request(const ProxyOptions& proxy, const wchar_t* verb, const std::wstring& url, const Bytes* body,
-             DWORD* status, Bytes& resp, std::string* err) {
+             Response& resp, std::string* err) {
     // Upload guard (see net.h).
     if (wcscmp(verb, L"GET") != 0 && net_locked_mode() != Mode::Copier) {
         log_error("REFUSED %ls request: this program is in %s mode and never uploads", verb,
@@ -224,8 +240,11 @@ bool request(const ProxyOptions& proxy, const wchar_t* verb, const std::wstring&
         if (err) *err = last_error("InternetConnect");
         return false;
     }
+    // The server never redirects: a redirect is reported as interception
+    // instead of being followed to, e.g., a proxy's confirmation page.
     DWORD flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_PRAGMA_NOCACHE |
-                  INTERNET_FLAG_NO_COOKIES | INTERNET_FLAG_NO_UI | INTERNET_FLAG_KEEP_CONNECTION;
+                  INTERNET_FLAG_NO_COOKIES | INTERNET_FLAG_NO_UI | INTERNET_FLAG_KEEP_CONNECTION |
+                  INTERNET_FLAG_NO_AUTO_REDIRECT;
     if (https) flags |= INTERNET_FLAG_SECURE;
     // Without Windows login, do not answer any authentication challenge.
     if (!proxy.windows_auth || proxy.mode == ProxyMode::None) flags |= INTERNET_FLAG_NO_AUTH;
@@ -259,16 +278,18 @@ bool request(const ProxyOptions& proxy, const wchar_t* verb, const std::wstring&
             if (err) *err = last_error("HttpQueryInfo(status)");
             return false;
         }
-        *status = code;
+        resp.status = code;
+        resp.from_server = has_marker(req.h);
+        resp.location = code >= 300 && code < 400 ? query_string(req.h, HTTP_QUERY_LOCATION) : std::string();
         std::string read_err;
-        bool read_ok = read_all(req.h, resp, kMaxResponse, &read_err);
-        bool clip = is_get && code == 200;
+        bool read_ok = read_all(req.h, resp.body, kMaxResponse, &read_err);
+        bool clip = is_get && code == 200 && resp.from_server;
         log_info("HTTP exchange %d (%lu ms):\r\n  request headers:%s\r\n  request body: %s\r\n  response headers:%s"
                  "\r\n  response body: %s",
                  attempt, (unsigned long)(GetTickCount() - start),
                  indent(query_string(req.h, HTTP_QUERY_RAW_HEADERS_CRLF | HTTP_QUERY_FLAG_REQUEST_HEADERS)).c_str(),
                  req_body.c_str(), indent(query_string(req.h, HTTP_QUERY_RAW_HEADERS_CRLF)).c_str(),
-                 read_ok ? body_summary(resp, clip).c_str() : ("read failed: " + read_err).c_str());
+                 read_ok ? body_summary(resp.body, clip).c_str() : ("read failed: " + read_err).c_str());
         if (!read_ok) {
             if (err) *err = read_err;
             return false;
@@ -277,6 +298,11 @@ bool request(const ProxyOptions& proxy, const wchar_t* verb, const std::wstring&
             log_info("authentication requested (HTTP %lu); retrying", (unsigned long)code);
             continue;
         }
+        if (!resp.from_server && code != 407)
+            log_error("response did not come from the net-clipboard server (HTTP %lu%s%s): proxy or network "
+                      "interception",
+                      (unsigned long)code, resp.location.empty() ? "" : ", Location: ",
+                      shorten_ids(resp.location).c_str());
         return true;
     }
 }
@@ -293,39 +319,45 @@ std::string http_error(DWORD status, const Bytes& resp, const ProxyOptions& prox
     return s;
 }
 
+
+// Classifies a response that is not the expected success.
+NetStatus failure(const Response& r, const ProxyOptions& proxy, std::string* err) {
+    if (!r.from_server && r.status != 407) {
+        if (err)
+            *err = "the network or proxy answered instead of the net-clipboard server (HTTP " +
+                   std::to_string(r.status) + ")";
+        return NetStatus::Intercepted;
+    }
+    if (err) *err = http_error(r.status, r.body, proxy);
+    return NetStatus::Failed;
+}
+
 }  // namespace
 
-bool net_put_clip(const ProxyOptions& proxy, const std::wstring& url, const Bytes& blob, std::string* err) {
+NetStatus net_put_clip(const ProxyOptions& proxy, const std::wstring& url, const Bytes& blob, std::string* err) {
     if (net_locked_mode() != Mode::Copier) {
         log_error("REFUSED upload: this program is in %s mode", mode_name(net_locked_mode()));
         if (err) *err = "refused: upload is disabled in this mode";
-        return false;
+        return NetStatus::Failed;
     }
-    DWORD status = 0;
-    Bytes resp;
-    if (!request(proxy, L"PUT", url, &blob, &status, resp, err)) return false;
-    if (status != 204 && status != 200) {
-        if (err) *err = http_error(status, resp, proxy);
-        return false;
-    }
-    return true;
+    Response r;
+    if (!request(proxy, L"PUT", url, &blob, r, err)) return NetStatus::Failed;
+    if ((r.status == 204 || r.status == 200) && r.from_server) return NetStatus::Ok;
+    return failure(r, proxy, err);
 }
 
-bool net_get_clip(const ProxyOptions& proxy, const std::wstring& url, Bytes& blob, bool* not_found,
-                  std::string* err) {
-    *not_found = false;
-    DWORD status = 0;
-    if (!request(proxy, L"GET", url, nullptr, &status, blob, err)) return false;
-    if (status == 404) {
-        *not_found = true;
+NetStatus net_get_clip(const ProxyOptions& proxy, const std::wstring& url, Bytes& blob, std::string* err) {
+    Response r;
+    if (!request(proxy, L"GET", url, nullptr, r, err)) return NetStatus::Failed;
+    if (r.from_server && r.status == 200) {
+        blob = std::move(r.body);
+        return NetStatus::Ok;
+    }
+    if (r.from_server && r.status == 404) {
         if (err) *err = "no clip on the server for this username/password";
-        return false;
+        return NetStatus::NotFound;
     }
-    if (status != 200) {
-        if (err) *err = http_error(status, blob, proxy);
-        return false;
-    }
-    return true;
+    return failure(r, proxy, err);
 }
 
 void net_log_proxy_settings(const ProxyOptions& proxy) {

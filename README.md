@@ -128,8 +128,8 @@ systemctl restart net-clipboard
 
 Restarting clears all stored clips; send again if needed.
 
-Check from a browser or with `curl https://clip.example.com/`: it should
-answer `net-clipboard server`.
+Check from a browser: `https://clip.example.com/` should show
+"net-clipboard server is reachable".
 
 ## Client setup (Windows 10 or later)
 
@@ -196,6 +196,22 @@ Terminals that paste with Ctrl+Shift+V also need a manual paste.
 
 ## Troubleshooting
 
+### "Cannot reach the net-clipboard server" dialog
+
+Some corporate proxies stop the first visit to an unfamiliar site and
+redirect to a page where you must click "agree" (or log in). The program
+notices when something other than the server answers, and shows a dialog
+instead of failing with an obscure error. Click **Open in browser**: your
+server's URL opens, the proxy shows its page, you confirm, and the browser
+ends on "net-clipboard server is reachable". Then press the hotkey again.
+Proxies usually remember the confirmation for a few hours.
+
+The program never follows such redirects or clicks anything itself, and it
+only ever opens the server URL from your settings, never a link received from
+the network.
+
+### Log
+
 Open the log from the tray menu (*Open log*). It records:
 
 - the connection settings in use
@@ -217,6 +233,7 @@ contains clipboard content, passwords or keys. It is rotated at 1 MB
 | HttpSendRequest: error 12007 / 12029 | Cannot resolve or reach the server or proxy. Check the proxy setting; compare with the browser. |
 | server returned HTTP 413 | The clip is larger than the server's `-max-clip`. |
 | cannot decrypt clip | The data was corrupted, or it was sent by a different program version. |
+| the network or proxy answered instead of the net-clipboard server | See the dialog above. If confirming in the browser does not help, the proxy may block the server; the log shows its response. |
 | Hotkey unavailable | Another program uses the hotkey. Choose another one in Settings. |
 
 ## License

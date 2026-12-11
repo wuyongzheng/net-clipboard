@@ -24,7 +24,7 @@ Requirements:
 | `x86_64-w64-mingw32-g++`, `x86_64-w64-mingw32-windres` (mingw-w64) | Windows client |
 | Go 1.22 or newer (`go` in `PATH`, or `/usr/local/go/bin/go`) | server |
 | wine (64-bit), Linux only | running client tests |
-| python3 | only for regenerating icons |
+| python3 (standard library) | `make e2e` (imitates an intercepting proxy) and regenerating icons |
 
 ```
 make            build/net-clipboard.exe and build/net-clipboard-server
@@ -32,7 +32,9 @@ make tests      build/tests.exe
 make check      go vet + go test, then tests.exe under wine
 make e2e        start the server on 127.0.0.1:18080 and run tests.exe --e2e against it:
                 once directly, once with the server as a manual HTTP proxy;
-                the client's HTTP log is written to build/e2e-client.log
+                then against client/tests/intercept_server.py on 127.0.0.1:18081, which
+                redirects like a proxy's confirmation page and must be reported as
+                interception; the client's HTTP log is written to build/e2e-client.log
 make clean
 ```
 
@@ -86,7 +88,8 @@ seconds.
   - proxy address parsing
   - log redaction of clip IDs and authentication tokens
 - `make e2e`: a real WinINet PUT and GET through the server, directly and via a
-  manual proxy.
+  manual proxy, plus detection of an intercepting proxy (302 to an HTML page).
+  The NMAKE `e2e` target skips the interception check.
 
 ## What needs a real Windows PC
 

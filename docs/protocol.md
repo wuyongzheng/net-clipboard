@@ -23,10 +23,18 @@ avoiding any third-party code.
 
 | Request | Response |
 |---|---|
-| `GET /` | `200`, `net-clipboard server` (connectivity check) |
+| `GET /` | `200`, a small HTML page "net-clipboard server is reachable" (for browsers: connectivity checks and proxy confirmations) |
 | `PUT /v1/clip/{id}` with the blob as body | `204`; `400` bad ID or empty body; `413` larger than `-max-clip` |
 | `GET /v1/clip/{id}` | `200` with the blob (`Cache-Control: no-store`); `404` if none |
 | other methods on `/v1/clip/{id}` | `405` |
+
+Every response of the server, errors included, carries the header
+`X-Net-Clipboard: 1`. The server never redirects. The client turns off
+automatic redirects and treats any response without the header as coming
+from something in between: a proxy's redirect, warning, login or block page,
+or its error pages. It reports that as *interception*. The one exception is
+`407`, which is the proxy's own authentication request. Nothing about any
+particular proxy is hard-coded.
 
 `{id}` must be exactly 64 lowercase hex characters. The server URL configured
 in the client may contain a path prefix; the client appends `/v1/clip/{id}`.

@@ -9,6 +9,17 @@ import (
 	"time"
 )
 
+// MarkerHeader is set on every response of this server. Clients treat a
+// response without it as coming from something in between (a proxy's
+// redirect, warning or block page), see docs/protocol.md.
+const MarkerHeader = "X-Net-Clipboard"
+
+const rootPage = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>net-clipboard server</title></head>
+<body><h1>net-clipboard server is reachable</h1>
+<p>You can close this tab and fetch again.</p></body></html>
+`
+
 // idLen is the length of a clip ID: 32 bytes as lowercase hex.
 const idLen = 64
 
@@ -27,14 +38,15 @@ func validID(id string) bool {
 
 // NewHandler returns the HTTP API:
 //
-//	GET  /             plain-text banner (for connectivity checks)
+//	GET  /             HTML page (for checks and proxy confirmations in a browser)
 //	PUT  /v1/clip/{id} store the request body as the clip for id
 //	GET  /v1/clip/{id} return the clip for id, 404 if none
 func NewHandler(s *Store) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		io.WriteString(w, "net-clipboard server\n")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		io.WriteString(w, rootPage)
 	})
 	mux.HandleFunc("GET /v1/clip/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -83,7 +95,10 @@ func NewHandler(s *Store) http.Handler {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(MarkerHeader, "1")
+		mux.ServeHTTP(w, r)
+	})
 }
 
 type statusWriter struct {

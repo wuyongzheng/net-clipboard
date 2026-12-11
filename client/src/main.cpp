@@ -5,6 +5,7 @@
 #include <objbase.h>
 #include <shellapi.h>
 
+#include <cwctype>
 #include <memory>
 
 #include "../res/resource.h"
@@ -115,6 +116,7 @@ struct Job {
     HWND target = nullptr;
     // results
     bool ok = false;
+    bool intercepted = false;  // a proxy or the network answered instead of the server
     std::string err;
     Payload payload;
     DWORD ms = 0;
@@ -125,12 +127,17 @@ DWORD WINAPI job_thread(LPVOID arg) {
     DWORD start = GetTickCount();
     if (j->send) {
         Bytes blob;
-        j->ok = encrypt_blob(j->keys, j->plaintext, blob, &j->err) && net_put_clip(j->proxy, j->url, blob, &j->err);
+        if (encrypt_blob(j->keys, j->plaintext, blob, &j->err)) {
+            NetStatus st = net_put_clip(j->proxy, j->url, blob, &j->err);
+            j->ok = st == NetStatus::Ok;
+            j->intercepted = st == NetStatus::Intercepted;
+        }
         wipe(j->plaintext);
     } else {
         Bytes blob, plain;
-        bool not_found = false;
-        j->ok = net_get_clip(j->proxy, j->url, blob, &not_found, &j->err) && decrypt_blob(j->keys, blob, plain, &j->err);
+        NetStatus st = net_get_clip(j->proxy, j->url, blob, &j->err);
+        j->intercepted = st == NetStatus::Intercepted;
+        j->ok = st == NetStatus::Ok && decrypt_blob(j->keys, blob, plain, &j->err);
         if (j->ok && !parse_payload(plain, j->payload)) {
             j->ok = false;
             j->err = "clip content is malformed (sent by an incompatible version?)";
@@ -230,9 +237,58 @@ std::string age(uint64_t created_ms) {
     return buf;
 }
 
+// Shown when a proxy or the network answered instead of the server, typically
+// a proxy that wants the user to confirm access to an unfamiliar site in a
+// browser. Opens the configured server URL (never a URL from the response),
+// so the browser goes through the proxy's own flow and ends on the server's
+// root page.
+void show_intercepted_dialog(const std::string& err) {
+    static bool showing = false;
+    if (showing) return;
+    showing = true;
+    std::wstring server = g_cfg.server;
+    std::wstring content = from_utf8(err) + L".\n\nYour proxy may want you to confirm access to the server in a "
+                           L"browser. Open " + server + L" in your browser, confirm if asked, then try again.";
+    const int kOpen = 100;
+    TASKDIALOG_BUTTON buttons[] = {{kOpen, L"Open in browser"}};
+    TASKDIALOGCONFIG tdc{};
+    tdc.cbSize = sizeof tdc;
+    tdc.hInstance = g_inst;
+    tdc.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+    tdc.dwCommonButtons = TDCBF_CLOSE_BUTTON;
+    tdc.pszWindowTitle = L"net-clipboard";
+    tdc.pszMainIcon = TD_WARNING_ICON;
+    tdc.pszMainInstruction = L"Cannot reach the net-clipboard server";
+    tdc.pszContent = content.c_str();
+    tdc.cButtons = ARRAYSIZE(buttons);
+    tdc.pButtons = buttons;
+    tdc.nDefaultButton = kOpen;
+    tdc.pfCallback = [](HWND hwnd, UINT msg, WPARAM, LPARAM, LONG_PTR) -> HRESULT {
+        if (msg == TDN_CREATED) SetForegroundWindow(hwnd);
+        return S_OK;
+    };
+    int pressed = 0;
+    HRESULT hr = TaskDialogIndirect(&tdc, &pressed, nullptr, nullptr);
+    if (FAILED(hr)) log_error("TaskDialogIndirect failed (HRESULT 0x%08lx)", (unsigned long)hr);
+    if (pressed == kOpen) {
+        std::wstring lower = server;
+        for (auto& c : lower) c = (wchar_t)towlower(c);
+        if (lower.rfind(L"http://", 0) == 0 || lower.rfind(L"https://", 0) == 0) {
+            log_info("opening %s in the browser", to_utf8(server).c_str());
+            ShellExecuteW(nullptr, L"open", server.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+    }
+    showing = false;
+}
+
 void on_job_done(Job* raw) {
     std::unique_ptr<Job> j(raw);
     g_busy = false;
+    if (j->intercepted) {
+        log_error("%s failed after %lu ms: %s", j->send ? "send" : "fetch", (unsigned long)j->ms, j->err.c_str());
+        show_intercepted_dialog(j->err);
+        return;
+    }
     if (j->send) {
         if (j->ok) {
             log_info("sent %s in %lu ms", j->description.c_str(), (unsigned long)j->ms);

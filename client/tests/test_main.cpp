@@ -2,8 +2,9 @@
 // run under wine or Windows:
 //
 //   tests.exe                 unit tests (paster-mode upload guard included)
-//   tests.exe --e2e <host:port> <log>   round trips through a running server,
-//                                       direct and with it as manual proxy
+//   tests.exe --e2e <host:port> <log> [<intercept host:port>]
+//       round trips through a running server, direct and with it as manual
+//       proxy; optionally checks that an intercepting server is detected
 #include <windows.h>
 #include <objbase.h>
 
@@ -179,7 +180,7 @@ static void test_upload_guard() {
     std::string err;
     ProxyOptions direct;
     direct.mode = ProxyMode::None;
-    CHECK(!net_put_clip(direct, L"http://127.0.0.1:1/v1/clip/x", B("data"), &err));
+    CHECK(net_put_clip(direct, L"http://127.0.0.1:1/v1/clip/x", B("data"), &err) == NetStatus::Failed);
     CHECK(err.find("refused") != std::string::npos);
 }
 
@@ -220,17 +221,16 @@ static void e2e_round_trip(const ProxyOptions& proxy, const std::wstring& server
     CHECK(derive_keys(L"e2e-" + from_utf8(hex_encode(rnd)), L"secret", k, &err));
     std::wstring url = clip_url(server, k.id);
     Bytes blob, got, plain;
-    bool not_found = false;
-    CHECK(!net_get_clip(proxy, url, got, &not_found, &err) && not_found);
+    CHECK(net_get_clip(proxy, url, got, &err) == NetStatus::NotFound);
     Payload p;
     p.created_unix_ms = now_unix_ms();
     p.host = "e2e";
     p.entries.push_back({EntryKind::ClipboardFormat, "CF_UNICODETEXT", Bytes{'o', 0, 'k', 0, 0, 0}});
     CHECK(encrypt_blob(k, serialize_payload(p), blob, &err));
-    bool ok = net_put_clip(proxy, url, blob, &err);
+    bool ok = net_put_clip(proxy, url, blob, &err) == NetStatus::Ok;
     if (!ok) printf("put: %s\n", err.c_str());
     CHECK(ok);
-    ok = net_get_clip(proxy, url, got, &not_found, &err);
+    ok = net_get_clip(proxy, url, got, &err) == NetStatus::Ok;
     if (!ok) printf("get: %s\n", err.c_str());
     CHECK(ok && got == blob);
     Payload q;
@@ -241,6 +241,21 @@ static void e2e_round_trip(const ProxyOptions& proxy, const std::wstring& server
 // addr is the server's host:port. The second pass uses the server itself as
 // a manual HTTP proxy for a fictitious host: Go's server accepts the
 // absolute-form request line that a client sends to a proxy.
+// intercept_addr is a server that answers like an intercepting proxy
+// (client/tests/intercept_server.py): a 302 to an HTML page.
+static void e2e_intercepted(const std::wstring& intercept_addr) {
+    ProxyOptions direct;
+    direct.mode = ProxyMode::None;
+    Keys k{Bytes(32, 1), Bytes(32, 2)};
+    std::wstring url = clip_url(L"http://" + intercept_addr, k.id);
+    Bytes got;
+    std::string err;
+    CHECK(net_get_clip(direct, url, got, &err) == NetStatus::Intercepted);
+    CHECK(err.find("HTTP 302") != std::string::npos);
+    CHECK(net_put_clip(direct, url, B("data"), &err) == NetStatus::Intercepted);
+    printf("intercepted as expected: %s\n", err.c_str());
+}
+
 static void e2e(const std::wstring& addr) {
     net_lock_mode(Mode::Copier);
     ProxyOptions direct;
@@ -254,9 +269,10 @@ static void e2e(const std::wstring& addr) {
 
 int wmain(int argc, wchar_t** argv) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (argc == 4 && wcscmp(argv[1], L"--e2e") == 0) {
+    if ((argc == 4 || argc == 5) && wcscmp(argv[1], L"--e2e") == 0) {
         log_init(argv[3]);
         e2e(argv[2]);
+        if (argc == 5) e2e_intercepted(argv[4]);
     } else if (argc == 1) {
         wchar_t tmp[MAX_PATH];
         GetTempPathW(MAX_PATH, tmp);
@@ -273,7 +289,7 @@ int wmain(int argc, wchar_t** argv) {
         test_proxy_address();
         test_redact();
     } else {
-        printf("usage: tests.exe [--e2e <server host:port> <log file>]\n");
+        printf("usage: tests.exe [--e2e <server host:port> <log file> [<intercepting host:port>]]\n");
         return 2;
     }
     printf("%d checks, %d failed\n", g_checks, g_failed);

@@ -63,12 +63,15 @@ check: tests
 	$(WINE) $(BUILD)/tests.exe
 
 E2E_PORT ?= 18080
+E2E_INTERCEPT_PORT ?= 18081
 e2e: tests server
 	@$(BUILD)/net-clipboard-server -http 127.0.0.1:$(E2E_PORT) 2>$(BUILD)/e2e-server.log & pid=$$!; \
+	python3 -I client/tests/intercept_server.py $(E2E_INTERCEPT_PORT) 2>>$(BUILD)/e2e-server.log & ipid=$$!; \
 	sleep 0.5; \
 	rm -f $(BUILD)/e2e-client.log; \
-	$(WINE) $(BUILD)/tests.exe --e2e 127.0.0.1:$(E2E_PORT) 'build\e2e-client.log'; rc=$$?; \
-	kill $$pid; echo "server log:"; cat $(BUILD)/e2e-server.log; \
+	$(WINE) $(BUILD)/tests.exe --e2e 127.0.0.1:$(E2E_PORT) 'build\e2e-client.log' \
+		127.0.0.1:$(E2E_INTERCEPT_PORT); rc=$$?; \
+	kill $$pid $$ipid; echo "server log:"; cat $(BUILD)/e2e-server.log; \
 	echo "client log: $(BUILD)/e2e-client.log"; exit $$rc
 
 clean:

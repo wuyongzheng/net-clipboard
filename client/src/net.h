@@ -10,6 +10,12 @@
 // are summarized: encrypted clip data is never logged, short text bodies
 // (e.g. proxy error pages) are logged in part.
 //
+// Interception: automatic redirects are off, and every response of the
+// server carries the header X-Net-Clipboard. A response without it (other
+// than a proxy's 407) came from something in between, e.g. a proxy's
+// redirect to a page where the user must confirm access in a browser; it is
+// reported as NetStatus::Intercepted.
+//
 // Upload guard: the process mode is locked once with net_lock_mode(). Every
 // request other than GET is refused unless the locked mode is Copier, so a
 // paster can never send clipboard data out, whatever the UI does.
@@ -28,12 +34,18 @@ Mode net_locked_mode();
 // <server>/v1/clip/<id hex>
 std::wstring clip_url(const std::wstring& server, const Bytes& id);
 
-// PUT the blob. Refused unless the locked mode is Copier.
-bool net_put_clip(const ProxyOptions& proxy, const std::wstring& url, const Bytes& blob, std::string* err);
+enum class NetStatus {
+    Ok,
+    Failed,       // see *err
+    NotFound,     // GET: the server has no clip for this ID
+    Intercepted,  // the response did not come from the server; see *err
+};
 
-// GET the blob. *not_found is set when the server has no clip for the ID.
-bool net_get_clip(const ProxyOptions& proxy, const std::wstring& url, Bytes& blob, bool* not_found,
-                  std::string* err);
+// PUT the blob. Refused unless the locked mode is Copier.
+NetStatus net_put_clip(const ProxyOptions& proxy, const std::wstring& url, const Bytes& blob, std::string* err);
+
+// GET the blob.
+NetStatus net_get_clip(const ProxyOptions& proxy, const std::wstring& url, Bytes& blob, std::string* err);
 
 // Writes the proxy configuration in effect to the log.
 void net_log_proxy_settings(const ProxyOptions& proxy);
