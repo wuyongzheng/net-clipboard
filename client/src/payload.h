@@ -1,5 +1,6 @@
 // The plaintext inside an encrypted clip: a timestamp, the source host name
-// and a list of entries. See docs/protocol.md for the byte layout.
+// and a list of entries, compressed with LZNT1 when that makes it smaller.
+// See docs/protocol.md for the byte layout.
 #pragma once
 
 #include <string>
@@ -23,10 +24,17 @@ struct Payload {
     std::vector<Entry> entries;
 
     uint64_t data_size() const;
-    // e.g. "text, HTML (12.3 KB)"
+    // e.g. "slides, text, image (12.3 KB)"
     std::string describe() const;
 };
 
-Bytes serialize_payload(const Payload& p);
+// compress=false is for tests.
+Bytes serialize_payload(const Payload& p, bool compress = true);
 // Returns false on malformed input. Unknown entry kinds are skipped.
 bool parse_payload(const Bytes& b, Payload& out);
+
+// Serializes p into out, dropping the lowest-priority entries (see
+// formats.cpp) while the result is larger than limit. Names of dropped
+// entries are appended to *dropped. Returns false if even a single entry
+// does not fit.
+bool fit_payload(Payload& p, size_t limit, Bytes& out, std::vector<std::string>* dropped);

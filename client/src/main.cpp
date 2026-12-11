@@ -24,6 +24,9 @@ namespace {
 const UINT WM_APP_TRAY = WM_APP + 1;
 const UINT WM_APP_DONE = WM_APP + 2;
 const int kHotkeyId = 1;
+// The server's default -max-clip is 32 MB; leave room for the encryption
+// header and tag.
+const size_t kMaxPayload = 32 * 1024 * 1024 - 64;
 const UINT kTrayId = 1;
 
 enum Cmd { IDM_SEND = 1000, IDM_FETCH_PASTE, IDM_FETCH, IDM_SETTINGS, IDM_LOG, IDM_EXIT };
@@ -196,19 +199,29 @@ void start_send() {
     }
     log_info("clipboard formats: %s", seen.empty() ? "(empty)" : seen.c_str());
     if (p.entries.empty()) {
-        notify(true, "Nothing to send", "The clipboard has no text or image.");
+        notify(true, "Nothing to send", "The clipboard has no supported content.");
         return;
     }
     p.created_unix_ms = now_unix_ms();
     p.host = host_name();
     auto j = std::make_unique<Job>();
+    std::vector<std::string> dropped;
+    uint64_t raw = p.data_size();
+    if (!fit_payload(p, kMaxPayload, j->plaintext, &dropped)) {
+        log_error("clip too large: %s after compression", format_size(j->plaintext.size()).c_str());
+        notify(true, "Clip too large", "Even the most important format is larger than " +
+                                           format_size(kMaxPayload) + " after compression.");
+        return;
+    }
+    for (const auto& d : dropped) log_info("dropped \"%s\" to stay within %s", d.c_str(),
+                                           format_size(kMaxPayload).c_str());
     j->send = true;
     j->keys = g_keys;
     j->url = clip_url(g_cfg.server, g_keys.id);
     j->proxy = g_cfg.proxy;
-    j->plaintext = serialize_payload(p);
     j->description = p.describe();
-    log_info("sending %s", j->description.c_str());
+    log_info("sending %s; %s of clipboard data packed into %s", j->description.c_str(), format_size(raw).c_str(),
+             format_size(j->plaintext.size()).c_str());
     start_job(j.release());
 }
 

@@ -2,15 +2,11 @@
 
 #include <cstring>
 
+#include "formats.h"
 #include "image.h"
 #include "log.h"
 
 namespace {
-
-const char kText[] = "CF_UNICODETEXT";
-const char kHtml[] = "HTML Format";
-const char kRtf[] = "Rich Text Format";
-const char kPng[] = "PNG";
 
 std::string format_name(UINT f) {
     static const struct {
@@ -43,6 +39,10 @@ std::string format_name(UINT f) {
     return "#" + std::to_string(f);
 }
 
+UINT format_id(const FormatSpec& s) {
+    return s.predefined ? s.predefined : RegisterClipboardFormatW(from_utf8(s.name).c_str());
+}
+
 // OpenClipboard fails while another program has it open; retry briefly.
 bool open_clipboard(HWND owner, std::string* err) {
     for (int i = 0; i < 20; i++) {
@@ -64,11 +64,20 @@ bool get_bytes(UINT f, Bytes& out) {
     return true;
 }
 
+bool get_emf(Bytes& out) {
+    HENHMETAFILE h = (HENHMETAFILE)GetClipboardData(CF_ENHMETAFILE);
+    if (!h) return false;
+    UINT n = GetEnhMetaFileBits(h, 0, nullptr);
+    if (n == 0) return false;
+    out.resize(n);
+    return GetEnhMetaFileBits(h, n, out.data()) == n;
+}
+
 // GlobalSize may include padding after the terminator; cut it off.
 void trim_after_nul(Bytes& b, size_t unit) {
     for (size_t i = 0; i + unit <= b.size(); i += unit) {
         bool zero = true;
-        for (size_t j = 0; j < unit; j++) zero &= b[i + j] == 0;
+        for (size_t j = 0; j < unit; j++) zero = zero && b[i + j] == 0;
         if (zero) {
             b.resize(i + unit);
             return;
@@ -93,6 +102,16 @@ bool set_bytes(UINT f, const Bytes& data) {
     return true;
 }
 
+bool set_emf(const Bytes& data) {
+    HENHMETAFILE h = SetEnhMetaFileBits((UINT)data.size(), data.data());
+    if (!h) return false;
+    if (!SetClipboardData(CF_ENHMETAFILE, h)) {
+        DeleteEnhMetaFile(h);
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 bool read_clipboard(HWND owner, Payload& out, std::string* seen, std::string* err) {
@@ -104,41 +123,58 @@ bool read_clipboard(HWND owner, Payload& out, std::string* seen, std::string* er
     for (UINT f : formats) {
         std::string n = format_name(f);
         if (seen) *seen += (seen->empty() ? "" : ", ") + n;
-        has_png |= n == kPng;
+        has_png = has_png || n == "PNG";
     }
 
+    // Formats are read in the source's order, which is its order of preference.
     bool have_image = false;
     for (UINT f : formats) {
         std::string n = format_name(f);
+        const FormatSpec* spec = find_format(n);
+        bool dib_as_png = f == CF_DIB && !has_png;
+        if (!spec && !dib_as_png) continue;
+        DWORD start = GetTickCount();
         Entry e;
-        if (f == CF_UNICODETEXT) {
-            e.name = kText;
-            if (!get_bytes(f, e.data)) continue;
-            trim_after_nul(e.data, 2);
-        } else if (n == kHtml || n == kRtf) {
-            e.name = n;
-            if (!get_bytes(f, e.data)) continue;
-            trim_after_nul(e.data, 1);
-        } else if (n == kPng && !have_image) {
-            e.name = kPng;
-            if (!get_bytes(f, e.data)) continue;
-            have_image = true;
-        } else if (f == CF_DIB && !has_png && !have_image) {
+        bool ok = false;
+        if (dib_as_png) {
+            if (have_image) continue;
             Bytes dib;
-            if (!get_bytes(f, dib)) continue;
             std::string ierr;
-            if (!dib_to_png(dib, e.data, &ierr)) {
+            ok = get_bytes(f, dib);
+            if (ok && !dib_to_png(dib, e.data, &ierr)) {
                 log_error("cannot convert CF_DIB (%s) to PNG: %s", format_size(dib.size()).c_str(), ierr.c_str());
                 continue;
             }
-            log_info("converted CF_DIB (%s) to PNG (%s)", format_size(dib.size()).c_str(),
-                     format_size(e.data.size()).c_str());
-            e.name = kPng;
-            have_image = true;
+            e.name = "PNG";
         } else {
+            e.name = spec->name;
+            switch (spec->kind) {
+                case FormatKind::UnicodeText:
+                    ok = get_bytes(f, e.data);
+                    trim_after_nul(e.data, 2);
+                    break;
+                case FormatKind::Text8:
+                    ok = get_bytes(f, e.data);
+                    trim_after_nul(e.data, 1);
+                    break;
+                case FormatKind::Bytes: ok = get_bytes(f, e.data); break;
+                case FormatKind::Png:
+                    if (have_image) continue;
+                    ok = get_bytes(f, e.data);
+                    break;
+                case FormatKind::Emf: ok = get_emf(e.data); break;
+            }
+        }
+        DWORD ms = GetTickCount() - start;
+        if (!ok || e.data.empty()) {
+            log_error("cannot read clipboard format \"%s\" (%lu ms): %s", n.c_str(), (unsigned long)ms,
+                      win_error_message(GetLastError()).c_str());
             continue;
         }
-        if (!e.data.empty()) out.entries.push_back(std::move(e));
+        log_info("read \"%s\"%s: %s in %lu ms", n.c_str(), dib_as_png ? " as PNG" : "",
+                 format_size(e.data.size()).c_str(), (unsigned long)ms);
+        if (e.name == "PNG") have_image = true;
+        out.entries.push_back(std::move(e));
     }
     CloseClipboard();
     return true;
@@ -153,23 +189,27 @@ bool write_clipboard(HWND owner, const Payload& p, std::string* err) {
     }
     int set = 0;
     for (const auto& e : p.entries) {
-        if (e.kind != EntryKind::ClipboardFormat) continue;
-        bool ok = false;
-        if (e.name == kText) {
-            ok = set_bytes(CF_UNICODETEXT, e.data);
-        } else if (e.name == kHtml || e.name == kRtf) {
-            ok = set_bytes(RegisterClipboardFormatW(from_utf8(e.name).c_str()), e.data);
-        } else if (e.name == kPng) {
-            Bytes dib;
-            std::string ierr;
-            if (png_to_dib(e.data, dib, &ierr))
-                ok = set_bytes(CF_DIB, dib);
-            else
-                log_error("cannot convert PNG to CF_DIB: %s", ierr.c_str());
-            ok = set_bytes(RegisterClipboardFormatW(L"PNG"), e.data) || ok;
-        } else {
+        const FormatSpec* spec = e.kind == EntryKind::ClipboardFormat ? find_format(e.name) : nullptr;
+        if (!spec) {
             log_info("skipping unsupported format \"%s\"", e.name.c_str());
             continue;
+        }
+        bool ok = false;
+        switch (spec->kind) {
+            case FormatKind::UnicodeText:
+            case FormatKind::Text8:
+            case FormatKind::Bytes: ok = set_bytes(format_id(*spec), e.data); break;
+            case FormatKind::Emf: ok = set_emf(e.data); break;
+            case FormatKind::Png: {
+                Bytes dib;
+                std::string ierr;
+                if (png_to_dib(e.data, dib, &ierr))
+                    ok = set_bytes(CF_DIB, dib);
+                else
+                    log_error("cannot convert PNG to CF_DIB: %s", ierr.c_str());
+                ok = set_bytes(format_id(*spec), e.data) || ok;
+                break;
+            }
         }
         if (ok)
             set++;
@@ -182,5 +222,6 @@ bool write_clipboard(HWND owner, const Payload& p, std::string* err) {
         if (err) *err = "no clipboard format could be set";
         return false;
     }
+    log_info("clipboard set: %d format(s)", set);
     return true;
 }

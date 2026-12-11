@@ -60,28 +60,67 @@ therefore only decrypts under the ID it was uploaded to.
 All integers little-endian. `str` = `u16 length` + UTF-8 bytes.
 
 ```
-4     magic "NCP1"
-u64   created, Unix time in milliseconds (copier's clock)
-str   copier host name
-u32   entry count
-then per entry:
-  u8    kind      1 = clipboard format (others are skipped by the reader)
-  str   name      clipboard format name
-  u32   length
-  bytes data
+4     magic "NCP2"
+u8    compression   0 = stored, 1 = LZNT1 (RtlCompressBuffer)
+u32   body size before compression (at most 256 MB)
+then the body, compressed or not:
+  u64   created, Unix time in milliseconds (copier's clock)
+  str   copier host name
+  u32   entry count
+  then per entry:
+    u8    kind      1 = clipboard format (others are skipped by the reader)
+    str   name      clipboard format name
+    u32   length
+    bytes data
 ```
 
-Clipboard format entries in v1, in the source clipboard's order:
+The copier compresses the body and keeps the result only if it is smaller.
+LZNT1 is used because it is built into ntdll on every Windows version and
+works under wine. The better Compression API (cabinet.dll) is not
+implemented in wine, so it could not be tested.
 
-| name | data |
-|---|---|
-| `CF_UNICODETEXT` | UTF-16LE text including the terminating NUL |
-| `HTML Format` | the Windows CF_HTML bytes (UTF-8 with offset header), NUL-terminated |
-| `Rich Text Format` | RTF bytes, NUL-terminated |
-| `PNG` | PNG file bytes; the copier converts CF_DIB to PNG if no PNG is offered |
+If the packed payload would exceed 32 MB (the server's default `-max-clip`),
+the copier drops entries with the lowest priority first, and logs what it
+dropped.
 
-The paster sets `CF_UNICODETEXT`, `HTML Format`, `Rich Text Format`, and for
-`PNG` both `PNG` and a 24-bit `CF_DIB` (transparency composited on white).
-Windows synthesizes `CF_TEXT`, `CF_BITMAP`, `CF_DIBV5` etc. from these.
+## Clipboard formats
+
+Entries are in the source clipboard's order, which is its order of
+preference. Only these formats are transferred (`client/src/formats.cpp`):
+
+| name | priority | data |
+|---|---|---|
+| `CF_UNICODETEXT` | 100 | UTF-16LE text including the terminating NUL |
+| `PowerPoint 14.0 Slides Package` | 95 | PowerPoint slides: a self-contained presentation package |
+| `Art::GVML ClipFormat` | 90 | Office drawing objects (shapes, charts, SmartArt from PowerPoint, Word, Excel): a self-contained DrawingML package |
+| `Biff12` | 90 | Excel cells (values, formulas, formatting) |
+| `Rich Text Format` | 80 | RTF bytes, NUL-terminated (Word keeps formatting and pictures through this) |
+| `HTML Format` | 80 | the Windows CF_HTML bytes (UTF-8 with offset header), NUL-terminated |
+| `PNG` | 60 | PNG file bytes; the copier converts CF_DIB to PNG if no PNG is offered |
+| `XML Spreadsheet` | 40 | Excel cells as XML, the fallback between Excel versions |
+| `CF_ENHMETAFILE` | 30 | enhanced metafile (vector picture), as `GetEnhMetaFileBits()` bytes |
+
+The paster puts every entry on the clipboard as plain data (an EMF is
+recreated with `SetEnhMetaFileBits()`). For `PNG` it sets both `PNG` and a
+24-bit `CF_DIB`, with transparency composited on white. Windows synthesizes
+`CF_TEXT`, `CF_BITMAP`, `CF_DIBV5`, `CF_METAFILEPICT` etc. from these. OLE
+clients such as Office read plain clipboard data through OLE, which converts
+it to the stream or storage medium they ask for.
+
+The receiving app chooses the format it prefers and offers its usual paste
+options: PowerPoint's *Use Destination Theme*, *Keep Source Formatting* and
+*Picture*, and the equivalents in Word and Excel. The result should be the
+same as pasting between two separate instances of the app on one PC.
+
+**Not transferred:** formats that refer back to the source process or file
+cannot work on another PC. That covers `Embed Source`, `Link Source`,
+`Link`, `ObjectLink`, `Object Descriptor`, `Ole Private Data`, `DataObject`,
+the `PowerPoint 12.0 Internal ...` formats, and the like. As a result,
+*Paste Special* as an embedded or linked object (e.g. "Microsoft Excel
+Worksheet Object") is not available on the paster.
+
+The list was chosen without testing on real Office. The copier logs each
+format it reads, with size and time, and the names of all formats it saw, so
+the list can be adjusted from a log.
 
 v2 plans another entry kind for files and directories.

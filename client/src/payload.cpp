@@ -2,7 +2,12 @@
 
 #include <cstring>
 
-static const char kPayloadMagic[4] = {'N', 'C', 'P', '1'};
+#include "compress.h"
+#include "formats.h"
+
+static const char kPayloadMagic[4] = {'N', 'C', 'P', '2'};
+static const uint8_t kStored = 0, kLznt1 = 1;
+static const size_t kMaxRawSize = 256u * 1024 * 1024;
 
 uint64_t Payload::data_size() const {
     uint64_t n = 0;
@@ -10,20 +15,12 @@ uint64_t Payload::data_size() const {
     return n;
 }
 
-static const char* friendly_name(const std::string& n) {
-    if (n == "CF_UNICODETEXT") return "text";
-    if (n == "HTML Format") return "HTML";
-    if (n == "Rich Text Format") return "RTF";
-    if (n == "PNG") return "image";
-    return nullptr;
-}
-
 std::string Payload::describe() const {
     std::string s;
     for (const auto& e : entries) {
         if (!s.empty()) s += ", ";
-        const char* f = friendly_name(e.name);
-        s += f ? f : e.name;
+        const FormatSpec* f = find_format(e.name);
+        s += f ? f->friendly : e.name;
     }
     if (s.empty()) s = "nothing";
     return s + " (" + format_size(data_size()) + ")";
@@ -85,9 +82,9 @@ struct Reader {
 
 }  // namespace
 
-Bytes serialize_payload(const Payload& p) {
+// Layout: magic, u8 compression, u32 raw body size, body (compressed or not).
+Bytes serialize_payload(const Payload& p, bool compress) {
     Writer w;
-    w.raw(kPayloadMagic, 4);
     w.u64(p.created_unix_ms);
     w.str(p.host);
     w.u32((uint32_t)p.entries.size());
@@ -97,13 +94,36 @@ Bytes serialize_payload(const Payload& p) {
         w.u32((uint32_t)e.data.size());
         w.raw(e.data.data(), e.data.size());
     }
-    return std::move(w.b);
+    const Bytes& body = w.b;
+    Bytes packed;
+    bool packed_ok = compress && lznt1_compress(body, packed) && packed.size() < body.size();
+    Writer out;
+    out.raw(kPayloadMagic, 4);
+    out.u8(packed_ok ? kLznt1 : kStored);
+    out.u32((uint32_t)body.size());
+    const Bytes& data = packed_ok ? packed : body;
+    out.raw(data.data(), data.size());
+    return std::move(out.b);
 }
 
-bool parse_payload(const Bytes& b, Payload& out) {
+bool parse_payload(const Bytes& packed, Payload& out) {
+    const size_t header = 4 + 1 + 4;
+    if (packed.size() < header || memcmp(packed.data(), kPayloadMagic, 4) != 0) return false;
+    uint8_t method = packed[4];
+    size_t raw_size = 0;
+    for (int i = 0; i < 4; i++) raw_size |= (size_t)packed[5 + i] << (8 * i);
+    if (raw_size > kMaxRawSize) return false;
+    Bytes body;
+    if (method == kStored) {
+        if (packed.size() - header != raw_size) return false;
+        body.assign(packed.begin() + header, packed.end());
+    } else if (method == kLznt1) {
+        if (!lznt1_decompress(packed.data() + header, packed.size() - header, raw_size, body)) return false;
+    } else {
+        return false;
+    }
+    const Bytes& b = body;
     Reader r(b);
-    if (b.size() < 4 || memcmp(b.data(), kPayloadMagic, 4) != 0) return false;
-    r.pos = 4;
     out = Payload{};
     out.created_unix_ms = r.u64();
     out.host = r.str();
@@ -120,4 +140,25 @@ bool parse_payload(const Bytes& b, Payload& out) {
         }
     }
     return r.ok && r.pos == b.size();
+}
+
+bool fit_payload(Payload& p, size_t limit, Bytes& out, std::vector<std::string>* dropped) {
+    for (;;) {
+        out = serialize_payload(p);
+        if (out.size() <= limit) return true;
+        if (p.entries.size() <= 1) return false;
+        // Drop the lowest-priority entry; among equals, the last one.
+        size_t victim = 0;
+        int lowest = 1 << 30;
+        for (size_t i = 0; i < p.entries.size(); i++) {
+            const FormatSpec* f = find_format(p.entries[i].name);
+            int prio = f ? f->priority : 0;
+            if (prio <= lowest) {
+                lowest = prio;
+                victim = i;
+            }
+        }
+        if (dropped) dropped->push_back(p.entries[victim].name);
+        p.entries.erase(p.entries.begin() + victim);
+    }
 }

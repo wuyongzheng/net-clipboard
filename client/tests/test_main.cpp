@@ -18,6 +18,9 @@
 #include "../src/log.h"
 #include "../src/net.h"
 #include "../src/payload.h"
+#include "../src/clipboard.h"
+#include "../src/compress.h"
+#include "../src/formats.h"
 
 static int g_failed = 0, g_checks = 0;
 
@@ -101,14 +104,121 @@ static void test_payload() {
         CHECK(q.entries[i].name == p.entries[i].name && q.entries[i].data == p.entries[i].data);
     CHECK(p.describe() == "text, HTML, image (2.0 KB)");
 
-    Bytes trunc(s.begin(), s.end() - 1);
-    CHECK(!parse_payload(trunc, q));
-    Bytes extra = s;
+    Bytes stored = serialize_payload(p, false);
+    CHECK(parse_payload(stored, q) && q.entries.size() == 3 && q.entries[2].data == p.entries[2].data);
+    for (const Bytes* v : {&s, &stored}) {
+        Bytes trunc(v->begin(), v->end() - 1);
+        CHECK(!parse_payload(trunc, q));
+        Bytes bad = *v;
+        bad[0] = 'X';
+        CHECK(!parse_payload(bad, q));
+    }
+    Bytes extra = stored;
     extra.push_back(0);
     CHECK(!parse_payload(extra, q));
-    Bytes bad = s;
-    bad[0] = 'X';
-    CHECK(!parse_payload(bad, q));
+}
+
+static void test_compress() {
+    // Round trip of compressible data (wine's compressor may store it raw;
+    // Windows compresses).
+    Bytes in;
+    for (int i = 0; i < 100000; i++) in.push_back((uint8_t)"<td>cell</td>\r\n"[i % 15]);
+    Bytes packed, back;
+    CHECK(lznt1_compress(in, packed));
+    CHECK(lznt1_decompress(packed.data(), packed.size(), in.size(), back) && back == in);
+    printf("LZNT1: %zu -> %zu bytes\n", in.size(), packed.size());
+    // A truly compressed LZNT1 chunk: literals "abc", then a back-reference
+    // (offset 3, length 9).
+    const uint8_t chunk[] = {0x05, 0xb0, 0x08, 'a', 'b', 'c', 0x06, 0x20};
+    CHECK(lznt1_decompress(chunk, sizeof chunk, 12, back) && back == B("abcabcabcabc"));
+    CHECK(!lznt1_decompress(chunk, sizeof chunk, 13, back));  // wrong size
+}
+
+static Bytes random_bytes_n(size_t n) {
+    Bytes b(n);
+    random_bytes(b.data(), n);
+    return b;
+}
+
+static void test_fit_payload() {
+    Payload p;
+    p.host = "h";
+    p.entries.push_back({EntryKind::ClipboardFormat, "CF_ENHMETAFILE", random_bytes_n(3000)});
+    p.entries.push_back({EntryKind::ClipboardFormat, "PowerPoint 14.0 Slides Package", random_bytes_n(3000)});
+    p.entries.push_back({EntryKind::ClipboardFormat, "CF_UNICODETEXT", Bytes{'x', 0, 0, 0}});
+    p.entries.push_back({EntryKind::ClipboardFormat, "XML Spreadsheet", random_bytes_n(3000)});
+    Bytes out;
+    std::vector<std::string> dropped;
+    CHECK(fit_payload(p, 4000, out, &dropped) && out.size() <= 4000);
+    CHECK(dropped.size() == 2 && dropped[0] == "CF_ENHMETAFILE" && dropped[1] == "XML Spreadsheet");
+    CHECK(p.entries.size() == 2 && p.entries[0].name == "PowerPoint 14.0 Slides Package");
+    CHECK(!fit_payload(p, 10, out, &dropped));  // not even the header fits
+    Payload q;
+    q.entries.push_back({EntryKind::ClipboardFormat, "Art::GVML ClipFormat", Bytes(10, 1)});
+    CHECK(q.describe() == "shapes (10 B)");
+}
+
+static LRESULT CALLBACK test_wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) { return DefWindowProcW(h, m, w, l); }
+
+// Writes Office-style formats to the real clipboard and reads them back.
+static void test_clipboard_round_trip() {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = test_wnd_proc;
+    wc.lpszClassName = L"nc-test";
+    RegisterClassW(&wc);
+    HWND hwnd = CreateWindowW(L"nc-test", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    CHECK(hwnd != nullptr);
+
+    // A real EMF.
+    HDC dc = CreateEnhMetaFileW(nullptr, nullptr, nullptr, nullptr);
+    Rectangle(dc, 10, 10, 200, 100);
+    HENHMETAFILE emf = CloseEnhMetaFile(dc);
+    Bytes emf_bytes(GetEnhMetaFileBits(emf, 0, nullptr));
+    GetEnhMetaFileBits(emf, (UINT)emf_bytes.size(), emf_bytes.data());
+    DeleteEnhMetaFile(emf);
+
+    // A real PNG (from a 2x2 DIB).
+    Bytes dib(sizeof(BITMAPINFOHEADER) + 8 * 2), png;
+    BITMAPINFOHEADER bih{};
+    bih.biSize = sizeof bih;
+    bih.biWidth = 2;
+    bih.biHeight = 2;
+    bih.biPlanes = 1;
+    bih.biBitCount = 24;
+    memcpy(dib.data(), &bih, sizeof bih);
+    std::string err;
+    CHECK(dib_to_png(dib, png, &err));
+
+    Payload p;
+    p.entries.push_back({EntryKind::ClipboardFormat, "PowerPoint 14.0 Slides Package", random_bytes_n(5000)});
+    p.entries.push_back({EntryKind::ClipboardFormat, "Art::GVML ClipFormat", random_bytes_n(4000)});
+    p.entries.push_back({EntryKind::ClipboardFormat, "Biff12", random_bytes_n(3000)});
+    p.entries.push_back({EntryKind::ClipboardFormat, "XML Spreadsheet", B("<?xml version=\"1.0\"?>")});
+    p.entries.push_back({EntryKind::ClipboardFormat, "HTML Format", Bytes{'<', 'b', '>', 0}});
+    p.entries.push_back({EntryKind::ClipboardFormat, "Rich Text Format", Bytes{'{', '\\', 'r', 't', 'f', '}', 0}});
+    p.entries.push_back({EntryKind::ClipboardFormat, "CF_UNICODETEXT", Bytes{'h', 0, 'i', 0, 0, 0}});
+    p.entries.push_back({EntryKind::ClipboardFormat, "PNG", png});
+    p.entries.push_back({EntryKind::ClipboardFormat, "CF_ENHMETAFILE", emf_bytes});
+    p.entries.push_back({EntryKind::ClipboardFormat, "Embed Source", Bytes(10, 1)});  // not allowed
+    CHECK(write_clipboard(hwnd, p, &err));
+
+    Payload q;
+    std::string seen;
+    CHECK(read_clipboard(hwnd, q, &seen, &err));
+    printf("clipboard after write: %s\n", seen.c_str());
+    CHECK(seen.find("Embed Source") == std::string::npos);
+    CHECK(seen.find("CF_DIB") != std::string::npos);  // set along with PNG
+    for (const auto& e : p.entries) {
+        if (!find_format(e.name)) continue;
+        const Entry* got = nullptr;
+        for (const auto& g : q.entries)
+            if (g.name == e.name) got = &g;
+        bool same = got && got->data == e.data;
+        if (!same) printf("  round trip mismatch for \"%s\"\n", e.name.c_str());
+        CHECK(same);
+    }
+    CHECK(q.entries.size() == p.entries.size() - 1);
+    DestroyWindow(hwnd);
 }
 
 static void test_hotkey() {
@@ -281,6 +391,9 @@ int wmain(int argc, wchar_t** argv) {
         test_pbkdf2_hmac();
         test_derive_and_encrypt();
         test_payload();
+        test_compress();
+        test_fit_payload();
+        test_clipboard_round_trip();
         test_hotkey();
         test_url();
         test_dpapi();

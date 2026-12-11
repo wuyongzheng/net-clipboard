@@ -23,8 +23,10 @@ third-party code.
 | `settings.cpp` | settings dialog, key derivation on OK | dialog resource |
 | `config.cpp` | INI next to the exe; DPAPI-protected keys | GetPrivateProfileString |
 | `crypto.cpp` | PBKDF2, HMAC, AES-GCM, random, DPAPI | CNG (bcrypt), crypt32 |
-| `payload.cpp` | payload (de)serialization | none |
-| `clipboard.cpp` | clipboard to/from payload entries, format allow-list | user32 clipboard |
+| `payload.cpp` | payload (de)serialization, compression, size budget | none |
+| `compress.cpp` | LZNT1 compression | ntdll `RtlCompressBuffer` |
+| `formats.cpp` | the allow-list of clipboard formats, with priorities | none |
+| `clipboard.cpp` | clipboard to/from payload entries | user32 clipboard, GDI (EMF) |
 | `image.cpp` | CF_DIB to PNG and PNG to CF_DIB | WIC |
 | `net.cpp` | HTTP GET/PUT, proxy options, HTTP logging, upload guard | WinINet |
 | `paste.cpp` | foreground tracking, simulated Ctrl+V | SetWinEventHook, SendInput |
@@ -42,9 +44,13 @@ third-party code.
 ### Send (copier)
 
 1. Hotkey or menu, then `start_send()`, which checks the mode.
-2. `read_clipboard()` collects allowed formats and converts CF_DIB to PNG.
-3. Serialize the payload, then on the job thread: `encrypt_blob()` and
-   `net_put_clip()`.
+2. `read_clipboard()` collects the formats on the allow-list (`formats.cpp`),
+   converting CF_DIB to PNG and EMF to bytes. Office renders some formats only
+   when asked, so this can take a moment. Each format's size and read time is
+   logged.
+3. `fit_payload()` serializes and compresses the payload, dropping the
+   lowest-priority formats if it exceeds 32 MB. Then on the job thread:
+   `encrypt_blob()` and `net_put_clip()`.
 4. Show a notification with the result.
 
 The copier never sends Ctrl+C itself: by the time the user presses the hotkey,

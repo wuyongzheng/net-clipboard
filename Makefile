@@ -21,8 +21,8 @@ LDFLAGS  = -static -municode -s
 LIBS     = -lbcrypt -lcrypt32 -lwininet -lole32 -loleaut32 -luuid -lwindowscodecs \
            -lshell32 -lcomctl32 -luser32 -lgdi32
 
-CORE  = util log crypto payload image net config hotkey
-APP   = $(CORE) clipboard paste settings main
+CORE  = util log crypto payload compress formats image clipboard net config hotkey
+APP   = $(CORE) paste settings main
 TESTS = $(CORE)
 
 APP_OBJS  = $(APP:%=$(OBJ)/%.o) $(OBJ)/app.res.o

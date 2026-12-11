@@ -61,8 +61,9 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
    follows redirects, never automates a proxy's confirmation page, and only
    opens the configured server URL in the browser. Never hard-code anything
    about a particular proxy (addresses, page names).
-6. Clipboard formats are allow-listed (see docs/protocol.md). Do not
-   transfer arbitrary formats: handles and OLE formats do not survive a
+6. Clipboard formats are allow-listed in `client/src/formats.cpp` (see
+   docs/protocol.md). Do not transfer arbitrary formats: handles, OLE
+   embedding/link formats and "Internal" app formats do not survive a
    transfer.
 
 ## Decisions log
@@ -92,6 +93,13 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
   that opens the server URL in the browser. The owner confirmed in a real
   corporate network that confirming once in the browser makes later requests
   work.
+- 2026-12-11: Office support: the allow-list includes PowerPoint 14.0 Slides
+  Package, Art::GVML ClipFormat, Biff12, XML Spreadsheet and CF_ENHMETAFILE.
+  This is a best guess, not tested on real Office; adjust it from the copier's
+  format log. Priorities: slides > shapes > Word (RTF/HTML) > Excel, as the
+  owner ranked them. OLE embedding/linking is deliberately not supported. The
+  payload is LZNT1-compressed (ntdll) because wine lacks the cabinet.dll
+  Compression API.
 - 2026-12-10: MIT license, copyright Wu Yongzheng.
 - Files (CF_HDROP) are deferred to v2. The payload has an entry `kind` byte
   for them.

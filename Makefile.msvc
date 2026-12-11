@@ -29,9 +29,10 @@ LDFLAGS  = /nologo /MANIFEST:NO /OPT:REF /OPT:ICF
 LIBS     = bcrypt.lib crypt32.lib wininet.lib ole32.lib oleaut32.lib uuid.lib windowscodecs.lib \
            shell32.lib comctl32.lib user32.lib gdi32.lib
 
-CORE_OBJS = $(OBJ)\util.obj $(OBJ)\log.obj $(OBJ)\crypto.obj $(OBJ)\payload.obj $(OBJ)\image.obj \
-            $(OBJ)\net.obj $(OBJ)\config.obj $(OBJ)\hotkey.obj
-APP_OBJS  = $(CORE_OBJS) $(OBJ)\clipboard.obj $(OBJ)\paste.obj $(OBJ)\settings.obj $(OBJ)\main.obj
+CORE_OBJS = $(OBJ)\util.obj $(OBJ)\log.obj $(OBJ)\crypto.obj $(OBJ)\payload.obj $(OBJ)\compress.obj \
+            $(OBJ)\formats.obj $(OBJ)\image.obj $(OBJ)\clipboard.obj $(OBJ)\net.obj $(OBJ)\config.obj \
+            $(OBJ)\hotkey.obj
+APP_OBJS  = $(CORE_OBJS) $(OBJ)\paste.obj $(OBJ)\settings.obj $(OBJ)\main.obj
 TEST_OBJS = $(CORE_OBJS) $(OBJ)\test_main.obj
 
 all: client

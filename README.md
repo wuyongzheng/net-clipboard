@@ -12,8 +12,18 @@ Both PCs run the same `net-clipboard.exe`; the mode is chosen on first start.
 A paster never uploads anything: it has no upload command, and the network
 layer refuses every request other than GET in paster mode.
 
-Supported content: plain text, HTML (e.g. from a browser), rich text (RTF) and
-images. Files are planned for a later version.
+Supported content:
+
+- plain text, HTML (e.g. from a browser), rich text (RTF) and images
+- Microsoft Office content: PowerPoint slides and shapes, Word text with
+  formatting, Excel cells. They paste with the usual paste options (*Keep
+  Source Formatting*, *Use Destination Theme*, *Picture*, …), as if both
+  apps ran on one PC.
+
+Embedding or linking as an OLE object (*Paste Special* → "… Object") and files
+are not supported (files are planned for a later version). See
+[docs/protocol.md](docs/protocol.md#clipboard-formats) for the exact list of
+clipboard formats.
 
 ## Why
 
@@ -235,6 +245,8 @@ contains clipboard content, passwords or keys. It is rotated at 1 MB
 | cannot decrypt clip | The data was corrupted, or it was sent by a different program version. |
 | the network or proxy answered instead of the net-clipboard server | See the dialog above. If confirming in the browser does not help, the proxy may block the server; the log shows its response. |
 | Hotkey unavailable | Another program uses the hotkey. Choose another one in Settings. |
+| Office content pastes as plain text or picture only | The copier's log lists every clipboard format it saw (`clipboard formats: …`) and what it read. Please report it with that line; the list of transferred formats may need an addition. |
+| dropped "…" to stay within 32.0 MB (copier log) | The copy was too large; less important duplicate formats were left out. |
 
 ## License
 
