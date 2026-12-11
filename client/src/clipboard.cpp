@@ -1,5 +1,8 @@
 #include "clipboard.h"
 
+#include <shlobj.h>
+#include <oleidl.h>
+
 #include <cstring>
 
 #include "formats.h"
@@ -180,7 +183,32 @@ bool read_clipboard(HWND owner, Payload& out, std::string* seen, std::string* er
     return true;
 }
 
-bool write_clipboard(HWND owner, const Payload& p, std::string* err) {
+namespace {
+
+// CF_HDROP: a DROPFILES header followed by NUL-terminated wide paths and a
+// final NUL.
+bool set_drop_files(const std::vector<std::wstring>& files) {
+    Bytes b(sizeof(DROPFILES));
+    DROPFILES df{};
+    df.pFiles = sizeof(DROPFILES);
+    df.fWide = TRUE;
+    memcpy(b.data(), &df, sizeof df);
+    for (const auto& f : files) {
+        const uint8_t* p = (const uint8_t*)f.c_str();
+        b.insert(b.end(), p, p + (f.size() + 1) * sizeof(wchar_t));
+    }
+    b.insert(b.end(), sizeof(wchar_t), 0);
+    if (!set_bytes(CF_HDROP, b)) return false;
+    DWORD effect = DROPEFFECT_COPY;
+    Bytes e((const uint8_t*)&effect, (const uint8_t*)&effect + sizeof effect);
+    if (!set_bytes(RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT), e))
+        log_error("cannot set \"Preferred DropEffect\": %s", win_error_message(GetLastError()).c_str());
+    return true;
+}
+
+}  // namespace
+
+bool write_clipboard(HWND owner, const Payload& p, const std::vector<std::wstring>& files, std::string* err) {
     if (!open_clipboard(owner, err)) return false;
     if (!EmptyClipboard()) {
         if (err) *err = "EmptyClipboard: " + win_error_message(GetLastError());
@@ -188,8 +216,15 @@ bool write_clipboard(HWND owner, const Payload& p, std::string* err) {
         return false;
     }
     int set = 0;
+    if (!files.empty()) {
+        if (set_drop_files(files))
+            set++;
+        else
+            log_error("cannot set CF_HDROP: %s", win_error_message(GetLastError()).c_str());
+    }
     for (const auto& e : p.entries) {
-        const FormatSpec* spec = e.kind == EntryKind::ClipboardFormat ? find_format(e.name) : nullptr;
+        if (e.kind != EntryKind::ClipboardFormat) continue;
+        const FormatSpec* spec = find_format(e.name);
         if (!spec) {
             log_info("skipping unsupported format \"%s\"", e.name.c_str());
             continue;

@@ -12,6 +12,7 @@
 #include "clipboard.h"
 #include "config.h"
 #include "crypto.h"
+#include "files.h"
 #include "hotkey.h"
 #include "log.h"
 #include "net.h"
@@ -23,6 +24,7 @@ namespace {
 
 const UINT WM_APP_TRAY = WM_APP + 1;
 const UINT WM_APP_DONE = WM_APP + 2;
+const UINT WM_APP_STATUS = WM_APP + 3;
 const int kHotkeyId = 1;
 // The server's default -max-clip is 32 MB; leave room for the encryption
 // header and tag.
@@ -41,11 +43,23 @@ bool g_busy = false;
 bool g_in_settings = false;
 bool g_hotkey_registered = false;
 
+// Status text of the running job, set by the job thread and shown in the
+// tray tooltip by the UI thread.
+CRITICAL_SECTION g_status_lock;
+std::string g_status;
+volatile LONG g_status_posted = 0;
+
 // ---- tray ----------------------------------------------------------------
 
-HICON mode_icon(int size) {
-    int id = g_cfg.mode == Mode::Paster ? IDI_PASTER : IDI_COPIER;
-    return (HICON)LoadImageW(g_inst, MAKEINTRESOURCEW(id), IMAGE_ICON, size, size, LR_DEFAULTCOLOR);
+HICON mode_icon(int size, bool busy = false) {
+    int id = g_cfg.mode == Mode::Paster ? (busy ? IDI_PASTER_BUSY : IDI_PASTER) : (busy ? IDI_COPIER_BUSY : IDI_COPIER);
+    return (HICON)LoadImageW(g_inst, MAKEINTRESOURCEW(id), IMAGE_ICON, size, size, LR_DEFAULTCOLOR | LR_SHARED);
+}
+
+void tray_tip(NOTIFYICONDATAW& nid, const std::string& status) {
+    std::wstring tip = L"net-clipboard (" + from_utf8(mode_name(g_cfg.mode)) + L")";
+    if (!status.empty()) tip += L"\n" + from_utf8(status);
+    lstrcpynW(nid.szTip, tip.c_str(), ARRAYSIZE(nid.szTip));
 }
 
 void tray_fill(NOTIFYICONDATAW& nid) {
@@ -60,11 +74,21 @@ void tray_add() {
     tray_fill(nid);
     nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
     nid.uCallbackMessage = WM_APP_TRAY;
-    nid.hIcon = mode_icon(GetSystemMetrics(SM_CXSMICON));
-    swprintf(nid.szTip, ARRAYSIZE(nid.szTip), L"net-clipboard (%hs)", mode_name(g_cfg.mode));
+    nid.hIcon = mode_icon(GetSystemMetrics(SM_CXSMICON), g_busy);
+    tray_tip(nid, g_busy ? g_status : std::string());
     if (!Shell_NotifyIconW(NIM_ADD, &nid)) log_error("Shell_NotifyIcon(NIM_ADD) failed");
     nid.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &nid);
+}
+
+// Busy icon and status text in the tooltip, or the idle state.
+void tray_update(bool busy, const std::string& status) {
+    NOTIFYICONDATAW nid;
+    tray_fill(nid);
+    nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    nid.hIcon = mode_icon(GetSystemMetrics(SM_CXSMICON), busy);
+    tray_tip(nid, busy ? status : std::string());
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
 void tray_remove() {
@@ -73,11 +97,12 @@ void tray_remove() {
     Shell_NotifyIconW(NIM_DELETE, &nid);
 }
 
-void notify(bool error, const std::string& title, const std::string& text) {
+// Shows a notification; it replaces the previous one if still visible.
+void notify(bool error, const std::string& title, const std::string& text, bool quiet = false) {
     NOTIFYICONDATAW nid;
     tray_fill(nid);
     nid.uFlags = NIF_INFO;
-    nid.dwInfoFlags = error ? NIIF_ERROR : NIIF_INFO;
+    nid.dwInfoFlags = (error ? NIIF_ERROR : NIIF_INFO) | (quiet ? NIIF_NOSOUND : 0);
     lstrcpynW(nid.szInfoTitle, from_utf8(title).c_str(), ARRAYSIZE(nid.szInfoTitle));
     lstrcpynW(nid.szInfo, from_utf8(text).c_str(), ARRAYSIZE(nid.szInfo));
     Shell_NotifyIconW(NIM_MODIFY, &nid);
@@ -107,12 +132,26 @@ void register_hotkey() {
 
 // ---- background jobs ---------------------------------------------------------
 
+// Called on the job thread; the UI thread picks up the latest text.
+void set_status(const std::string& text) {
+    EnterCriticalSection(&g_status_lock);
+    g_status = text;
+    LeaveCriticalSection(&g_status_lock);
+    if (InterlockedExchange(&g_status_posted, 1) == 0) PostMessageW(g_hwnd, WM_APP_STATUS, 0, 0);
+}
+
+std::string current_status() {
+    EnterCriticalSection(&g_status_lock);
+    std::string s = g_status;
+    LeaveCriticalSection(&g_status_lock);
+    return s;
+}
+
 struct Job {
-    bool send;  // true: encrypt + PUT; false: GET + decrypt
+    bool send;  // true: read clipboard + encrypt + PUT; false: GET + decrypt + write files
     Keys keys;
     std::wstring url;
     ProxyOptions proxy;
-    Bytes plaintext;  // send only
     std::string description;
     // fetch
     bool paste = false;
@@ -120,54 +159,138 @@ struct Job {
     // results
     bool ok = false;
     bool intercepted = false;  // a proxy or the network answered instead of the server
+    std::string fail_title;    // notification title on failure; default "Send/Fetch failed"
     std::string err;
     Payload payload;
+    std::vector<std::wstring> files;  // fetch: staged top-level files for the clipboard
     DWORD ms = 0;
 };
 
+std::string host_name() {
+    wchar_t buf[256];
+    DWORD n = 256;
+    return GetComputerNameW(buf, &n) ? to_utf8(std::wstring(buf, n)) : std::string("?");
+}
+
+void run_send(Job* j) {
+    // Paster: there is no upload path. net_put_clip() also refuses.
+    if (net_locked_mode() != Mode::Copier) {
+        j->err = "refused: upload is disabled in this mode";
+        return;
+    }
+    set_status("Reading clipboard");
+    Payload p;
+    std::string seen;
+    if (!read_clipboard(nullptr, p, &seen, &j->err)) return;
+    log_info("clipboard formats: %s", seen.empty() ? "(empty)" : seen.c_str());
+    if (!read_clipboard_files(p, set_status, &j->err)) return;
+    if (p.entries.empty()) {
+        j->fail_title = "Nothing to send";
+        j->err = "The clipboard has no supported content.";
+        return;
+    }
+    p.created_unix_ms = now_unix_ms();
+    p.host = host_name();
+    set_status("Compressing " + format_size(p.data_size()));
+    std::vector<std::string> dropped;
+    uint64_t raw = p.data_size(), files = p.file_size();
+    Bytes plain;
+    bool fits = fit_payload(p, kMaxPayload, plain, &dropped);
+    for (const auto& d : dropped)
+        log_info("dropped \"%s\" to stay within %s", d.c_str(), format_size(kMaxPayload).c_str());
+    if (!fits) {
+        j->fail_title = "Clip too large";
+        j->err = "The clip is " + format_size(plain.size()) + " after compression" +
+                 (files ? " (files " + format_size(files) + " before)" : std::string()) + "; this PC's limit is " +
+                 format_size(kMaxPayload) + ".";
+        wipe(plain);
+        return;
+    }
+    j->description = p.describe();
+    p.entries.clear();
+    log_info("sending %s; %s of clipboard data packed into %s", j->description.c_str(), format_size(raw).c_str(),
+             format_size(plain.size()).c_str());
+    Bytes blob;
+    if (encrypt_blob(j->keys, plain, blob, &j->err)) {
+        set_status("Uploading " + format_size(blob.size()));
+        NetStatus st = net_put_clip(j->proxy, j->url, blob, &j->err);
+        j->ok = st == NetStatus::Ok;
+        j->intercepted = st == NetStatus::Intercepted;
+    }
+    wipe(plain);
+}
+
+void run_fetch(Job* j) {
+    set_status("Downloading");
+    Bytes blob, plain;
+    DWORD last = 0;
+    NetStatus st = net_get_clip(j->proxy, j->url, blob, &j->err, [&last](uint64_t done, uint64_t total) {
+        DWORD now = GetTickCount();
+        if (done && now - last < 200) return;
+        last = now;
+        set_status("Downloading " + format_size(done) + (total ? " of " + format_size(total) : std::string()));
+    });
+    j->intercepted = st == NetStatus::Intercepted;
+    if (st != NetStatus::Ok) return;
+    set_status("Decrypting");
+    if (!decrypt_blob(j->keys, blob, plain, &j->err)) return;
+    bool parsed = parse_payload(plain, j->payload);
+    wipe(plain);
+    if (!parsed) {
+        j->err = "clip content is malformed (sent by an incompatible version?)";
+        return;
+    }
+    j->description = j->payload.describe();
+    if (j->payload.has_files()) set_status("Writing files");
+    j->ok = stage_files(j->payload, staging_root(), &j->files, set_status, &j->err);
+    // The clipboard needs only the formats now.
+    auto& es = j->payload.entries;
+    for (auto& e : es)
+        if (e.kind != EntryKind::ClipboardFormat) Bytes().swap(e.data);
+}
+
 DWORD WINAPI job_thread(LPVOID arg) {
     Job* j = (Job*)arg;
+    // OLE: virtual files on the clipboard; COM: image conversion.
+    HRESULT hr = OleInitialize(nullptr);
     DWORD start = GetTickCount();
-    if (j->send) {
-        Bytes blob;
-        if (encrypt_blob(j->keys, j->plaintext, blob, &j->err)) {
-            NetStatus st = net_put_clip(j->proxy, j->url, blob, &j->err);
-            j->ok = st == NetStatus::Ok;
-            j->intercepted = st == NetStatus::Intercepted;
-        }
-        wipe(j->plaintext);
-    } else {
-        Bytes blob, plain;
-        NetStatus st = net_get_clip(j->proxy, j->url, blob, &j->err);
-        j->intercepted = st == NetStatus::Intercepted;
-        j->ok = st == NetStatus::Ok && decrypt_blob(j->keys, blob, plain, &j->err);
-        if (j->ok && !parse_payload(plain, j->payload)) {
-            j->ok = false;
-            j->err = "clip content is malformed (sent by an incompatible version?)";
-        }
-        wipe(plain);
-    }
+    if (j->send)
+        run_send(j);
+    else
+        run_fetch(j);
     wipe(j->keys.key);
     j->ms = GetTickCount() - start;
+    if (SUCCEEDED(hr)) OleUninitialize();
     PostMessageW(g_hwnd, WM_APP_DONE, 0, (LPARAM)j);
     return 0;
 }
 
 bool start_job(Job* j) {
+    EnterCriticalSection(&g_status_lock);
+    g_status = j->send ? "Starting" : "Connecting";
+    LeaveCriticalSection(&g_status_lock);
     HANDLE t = CreateThread(nullptr, 0, job_thread, j, 0, nullptr);
     if (!t) {
         log_error("CreateThread failed: %s", win_error_message(GetLastError()).c_str());
+        notify(true, j->send ? "Send failed" : "Fetch failed", "cannot start a thread");
         delete j;
         return false;
     }
     CloseHandle(t);
     g_busy = true;
+    // Immediate feedback: busy icon, status tooltip and a notification.
+    tray_update(true, current_status());
+    if (j->send)
+        notify(false, "Sending...", "Reading the clipboard and uploading it to the server.", true);
+    else
+        notify(false, "Fetching...", "Downloading the clip from the server.", true);
     return true;
 }
 
 bool ready_for_job() {
     if (g_busy) {
         log_info("ignored: previous operation still running");
+        notify(false, "Still working", current_status() + "...", true);
         return false;
     }
     if (!g_keys_valid) {
@@ -177,12 +300,6 @@ bool ready_for_job() {
     return true;
 }
 
-std::string host_name() {
-    wchar_t buf[256];
-    DWORD n = 256;
-    return GetComputerNameW(buf, &n) ? to_utf8(std::wstring(buf, n)) : std::string("?");
-}
-
 void start_send() {
     // Paster: there is no upload path. net_put_clip() also refuses.
     if (g_cfg.mode != Mode::Copier || net_locked_mode() != Mode::Copier) {
@@ -190,38 +307,12 @@ void start_send() {
         return;
     }
     if (!ready_for_job()) return;
-    Payload p;
-    std::string seen, err;
-    if (!read_clipboard(g_hwnd, p, &seen, &err)) {
-        log_error("read clipboard: %s", err.c_str());
-        notify(true, "Send failed", err);
-        return;
-    }
-    log_info("clipboard formats: %s", seen.empty() ? "(empty)" : seen.c_str());
-    if (p.entries.empty()) {
-        notify(true, "Nothing to send", "The clipboard has no supported content.");
-        return;
-    }
-    p.created_unix_ms = now_unix_ms();
-    p.host = host_name();
     auto j = std::make_unique<Job>();
-    std::vector<std::string> dropped;
-    uint64_t raw = p.data_size();
-    if (!fit_payload(p, kMaxPayload, j->plaintext, &dropped)) {
-        log_error("clip too large: %s after compression", format_size(j->plaintext.size()).c_str());
-        notify(true, "Clip too large", "Even the most important format is larger than " +
-                                           format_size(kMaxPayload) + " after compression.");
-        return;
-    }
-    for (const auto& d : dropped) log_info("dropped \"%s\" to stay within %s", d.c_str(),
-                                           format_size(kMaxPayload).c_str());
     j->send = true;
     j->keys = g_keys;
     j->url = clip_url(g_cfg.server, g_keys.id);
     j->proxy = g_cfg.proxy;
-    j->description = p.describe();
-    log_info("sending %s; %s of clipboard data packed into %s", j->description.c_str(), format_size(raw).c_str(),
-             format_size(j->plaintext.size()).c_str());
+    log_info("send requested");
     start_job(j.release());
 }
 
@@ -297,7 +388,9 @@ void show_intercepted_dialog(const std::string& err) {
 void on_job_done(Job* raw) {
     std::unique_ptr<Job> j(raw);
     g_busy = false;
+    tray_update(false, std::string());
     if (j->intercepted) {
+        notify(true, j->send ? "Send failed" : "Fetch failed", "The proxy or network answered instead of the server.");
         log_error("%s failed after %lu ms: %s", j->send ? "send" : "fetch", (unsigned long)j->ms, j->err.c_str());
         show_intercepted_dialog(j->err);
         return;
@@ -308,7 +401,7 @@ void on_job_done(Job* raw) {
             notify(false, "Sent", j->description);
         } else {
             log_error("send failed after %lu ms: %s", (unsigned long)j->ms, j->err.c_str());
-            notify(true, "Send failed", j->err);
+            notify(true, j->fail_title.empty() ? "Send failed" : j->fail_title, j->err);
         }
         return;
     }
@@ -318,11 +411,11 @@ void on_job_done(Job* raw) {
         return;
     }
     const Payload& p = j->payload;
-    std::string desc = p.describe(), when = age(p.created_unix_ms);
+    std::string desc = j->description, when = age(p.created_unix_ms);
     log_info("fetched %s in %lu ms, copied %s from %s", desc.c_str(), (unsigned long)j->ms, when.c_str(),
              p.host.c_str());
     std::string err;
-    if (p.entries.empty() || !write_clipboard(g_hwnd, p, &err)) {
+    if (p.entries.empty() || !write_clipboard(g_hwnd, p, j->files, &err)) {
         if (err.empty()) err = "the clip has no supported content";
         log_error("write clipboard: %s", err.c_str());
         notify(true, "Fetch failed", err);
@@ -412,6 +505,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_APP_DONE: on_job_done((Job*)lp); return 0;
+        case WM_APP_STATUS:
+            InterlockedExchange(&g_status_posted, 0);
+            if (g_busy) tray_update(true, current_status());
+            return 0;
         case WM_HOTKEY:
             if (wp == kHotkeyId) on_hotkey();
             return 0;
@@ -435,6 +532,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     g_inst = inst;
+    InitializeCriticalSection(&g_status_lock);
     HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\net-clipboard-single-instance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         MessageBoxW(nullptr, L"net-clipboard is already running. Look for its icon in the notification area.",
@@ -482,7 +580,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     g_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     tray_add();
     register_hotkey();
-    if (g_cfg.mode == Mode::Paster) paste_init(g_hwnd);
+    if (g_cfg.mode == Mode::Paster) {
+        paste_init(g_hwnd);
+        clean_staging(staging_root());  // files of fetches from earlier runs
+    }
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {

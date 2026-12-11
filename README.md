@@ -19,11 +19,13 @@ Supported content:
   formatting, Excel cells. They paste with the usual paste options (*Keep
   Source Formatting*, *Use Destination Theme*, *Picture*, …), as if both
   apps ran on one PC.
+- files and folders copied in Explorer, plus Outlook attachments and files
+  inside ZIP folders. Ctrl+V on the corporate PC pastes them like a local
+  file copy: into Explorer, the desktop, an email or a chat.
 
-Embedding or linking as an OLE object (*Paste Special* → "… Object") and files
-are not supported (files are planned for a later version). See
-[docs/protocol.md](docs/protocol.md#clipboard-formats) for the exact list of
-clipboard formats.
+Embedding or linking as an OLE object (*Paste Special* → "… Object") is not
+supported. See [docs/protocol.md](docs/protocol.md#clipboard-formats) for the
+exact list of clipboard formats.
 
 ## Why
 
@@ -52,15 +54,18 @@ setting:
 - **Your server, your data.** You run the small server yourself. Content is
   end-to-end encrypted with a key that only your two PCs know, and it is kept
   in memory only.
-- **Keeps formatting.** Rich text, HTML tables and images arrive as they were
-  copied, not just plain text.
+- **Keeps formatting.** Rich text, HTML tables, Office content, images and
+  files arrive as they were copied, not just plain text.
 - **Nothing to install.** It is a single portable `.exe` with no runtime
   dependencies, plus a single static Linux binary for the server.
 
-> **Check your company's policy first.** net-clipboard does not bypass any
-> security control: it uses the proxy like any browser, and it only brings
-> data in. Still, some organizations restrict which tools and external
-> servers may be used. Make sure using it is allowed where you work.
+> **Check your company's policy first.** net-clipboard uses the proxy like
+> any browser, and it only brings data in. But because clips are end-to-end
+> encrypted, the proxy cannot inspect them, including its virus scanning of
+> files. The corporate PC's own antivirus still scans received files when
+> they are written to disk, and they are marked as downloaded from the
+> Internet. Some organizations restrict which tools and external servers may
+> be used. Make sure using it is allowed where you work.
 
 ## How it works
 
@@ -185,7 +190,7 @@ Windows certificate store, so there is nothing to configure for that.
 
 Copier (Internet PC):
 
-1. Copy something as usual (Ctrl+C).
+1. Copy something as usual (Ctrl+C), including files in Explorer.
 2. Press **Ctrl+Alt+Shift+C**, or choose *Send clipboard* from the tray icon
    menu. A notification confirms what was sent.
 
@@ -198,6 +203,24 @@ Paster (corporate PC):
 
 From the tray menu: *Fetch and paste* pastes into the window that was active
 before you opened the menu; *Fetch to clipboard* only fills the clipboard.
+
+While a transfer runs, the tray arrow turns orange, a "Sending..." or
+"Fetching..." notification appears, and the tray icon's tooltip shows the
+current step (e.g. *Uploading 12.3 MB*). A notification with the result
+replaces it.
+
+**Files.** Received files are written to `%TEMP%\net-clipboard\` and put on
+the clipboard as a file copy, so Ctrl+V works as with local files. They stay
+there until the next fetch, so you can paste them several times; the next
+fetch, or restarting the program, deletes them. They are marked as
+downloaded from the Internet: Office opens them in Protected View, and
+Windows warns before running a program.
+
+Sizes: a clip may be at most 32 MB after compression (the server's default
+`-max-clip` is the same; a server with a smaller limit refuses larger clips),
+and files at most 256 MB before compression. Symbolic links and junctions
+inside copied folders are skipped. Whole Outlook messages (as `.msg` files)
+cannot be sent; save them as files first.
 
 The program does not paste if you switch to a different window while it is
 fetching; the content is still on the clipboard. Windows does not let it
@@ -241,7 +264,11 @@ contains clipboard content, passwords or keys. It is rotated at 1 MB
 | no clip on the server for this username/password | Nothing sent yet, the server was restarted, or the username/password differ between the PCs. |
 | server returned HTTP 407 | The proxy wants a login. Turn on *Log in to the proxy with my Windows account* in Settings. If it is already on, the proxy rejected your account; the log shows which methods it offered (`Proxy-Authenticate`). |
 | HttpSendRequest: error 12007 / 12029 | Cannot resolve or reach the server or proxy. Check the proxy setting; compare with the browser. |
-| server returned HTTP 413 | The clip is larger than the server's `-max-clip`. |
+| Clip too large: The clip is … after compression; this PC's limit is 32.0 MB | Checked on the copier before uploading. Send fewer or smaller files, or zip them first if they compress well. |
+| the server rejected the clip (…) as too large for its limit | The server's `-max-clip` is smaller than the clip. Raise it on the server. |
+| cannot send "…": invalid character in name / reserved device name | A file name that Windows cannot create (e.g. from a ZIP made on another OS). Rename it. |
+| the clip contains an invalid file name | The paster refuses clips with unsafe paths (`..`, drive letters, …). |
+| HttpSendRequest: error 12030 or 12031 (connection aborted or reset) while sending | Often a size limit on uploads in a proxy in between. |
 | cannot decrypt clip | The data was corrupted, or it was sent by a different program version. |
 | the network or proxy answered instead of the net-clipboard server | See the dialog above. If confirming in the browser does not help, the proxy may block the server; the log shows its response. |
 | Hotkey unavailable | Another program uses the hotkey. Choose another one in Settings. |

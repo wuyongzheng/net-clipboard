@@ -30,8 +30,8 @@ LIBS     = bcrypt.lib crypt32.lib wininet.lib ole32.lib oleaut32.lib uuid.lib wi
            shell32.lib comctl32.lib user32.lib gdi32.lib
 
 CORE_OBJS = $(OBJ)\util.obj $(OBJ)\log.obj $(OBJ)\crypto.obj $(OBJ)\payload.obj $(OBJ)\compress.obj \
-            $(OBJ)\formats.obj $(OBJ)\image.obj $(OBJ)\clipboard.obj $(OBJ)\net.obj $(OBJ)\config.obj \
-            $(OBJ)\hotkey.obj
+            $(OBJ)\formats.obj $(OBJ)\image.obj $(OBJ)\clipboard.obj $(OBJ)\files.obj $(OBJ)\net.obj \
+            $(OBJ)\config.obj $(OBJ)\hotkey.obj
 APP_OBJS  = $(CORE_OBJS) $(OBJ)\paste.obj $(OBJ)\settings.obj $(OBJ)\main.obj
 TEST_OBJS = $(CORE_OBJS) $(OBJ)\test_main.obj
 
@@ -57,7 +57,8 @@ $(APP_OBJS) $(OBJ)\test_main.obj: client\src\*.h client\res\resource.h
 	$(CXX) $(CXXFLAGS) /c /Fo$(OBJ)\ $<
 
 $(OBJ)\app.res: client\res\app.rc client\res\resource.h client\res\app.manifest \
-                client\res\copier.ico client\res\paster.ico
+                client\res\copier.ico client\res\paster.ico client\res\copier_busy.ico \
+                client\res\paster_busy.ico
 	$(RC) /I client\res /fo $@ client\res\app.rc
 
 $(OBJ):

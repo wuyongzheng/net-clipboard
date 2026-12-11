@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Generate client/res/copier.ico and client/res/paster.ico.
+"""Generate the tray icons in client/res/.
 
 Pure Python, no third-party modules. Draws a clipboard with an up arrow
-(copier, blue) or down arrow (paster, green) at 16, 32 and 48 pixels.
+(copier, blue) or down arrow (paster, green) at 16, 32 and 48 pixels. The
+*_busy variants, shown while a transfer runs, have an orange arrow.
 
 Usage: python3 tools/make_icons.py
 """
@@ -106,6 +107,9 @@ def main():
     res = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "client", "res")
     write_ico(os.path.join(res, "copier.ico"), True, (0x1E, 0x6F, 0xD9, 255))
     write_ico(os.path.join(res, "paster.ico"), False, (0x1F, 0x9D, 0x55, 255))
+    busy = (0xF0, 0x8C, 0x00, 255)
+    write_ico(os.path.join(res, "copier_busy.ico"), True, busy)
+    write_ico(os.path.join(res, "paster_busy.ico"), False, busy)
 
 
 if __name__ == "__main__":

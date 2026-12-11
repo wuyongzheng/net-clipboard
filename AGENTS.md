@@ -64,7 +64,11 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
 6. Clipboard formats are allow-listed in `client/src/formats.cpp` (see
    docs/protocol.md). Do not transfer arbitrary formats: handles, OLE
    embedding/link formats and "Internal" app formats do not survive a
-   transfer.
+   transfer. Files travel as their own entry kinds, not as formats.
+7. **Received file names are untrusted.** The paster writes files only below
+   `%TEMP%\net-clipboard\` and only after `valid_relative_path()` accepts
+   every path (no `..`, drive letters, device names, ...). It marks them with
+   `Zone.Identifier` (ZoneId=3) and deletes nothing outside that folder.
 
 ## Decisions log
 
@@ -101,5 +105,16 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
   payload is LZNT1-compressed (ntdll) because wine lacks the cabinet.dll
   Compression API.
 - 2026-12-10: MIT license, copyright Wu Yongzheng.
-- Files (CF_HDROP) are deferred to v2. The payload has an entry `kind` byte
-  for them.
+- 2026-12-11: Files. The copier sends CF_HDROP files (folders recursively,
+  directory links not followed) or, without CF_HDROP, virtual files
+  (FileGroupDescriptor/FileContents as HGLOBAL or IStream; IStorage, i.e.
+  Outlook .msg, is skipped). The paster stages them in `%TEMP%\net-clipboard\`
+  (cleaned on every fetch and at startup), adds the Mark of the Web, and puts
+  CF_HDROP + Preferred DropEffect=copy on the clipboard, so paste works as
+  locally. Files are never dropped to fit the size limit. Client and server
+  limits are independent and unchanged (32 MB packed; 256 MB raw). The
+  client does not query the server's limit; a 413 is reported as such, so
+  the server drains oversized bodies before answering.
+- 2026-12-11: Status feedback without much complexity: busy tray icon, start
+  notification, step text in the tooltip, download byte counts. No upload
+  percentage (single HttpSendRequest kept for NTLM), no cancel.

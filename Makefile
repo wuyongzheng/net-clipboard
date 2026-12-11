@@ -21,7 +21,7 @@ LDFLAGS  = -static -municode -s
 LIBS     = -lbcrypt -lcrypt32 -lwininet -lole32 -loleaut32 -luuid -lwindowscodecs \
            -lshell32 -lcomctl32 -luser32 -lgdi32
 
-CORE  = util log crypto payload compress formats image clipboard net config hotkey
+CORE  = util log crypto payload compress formats image clipboard files net config hotkey
 APP   = $(CORE) paste settings main
 TESTS = $(CORE)
 
@@ -49,7 +49,7 @@ $(OBJ)/test_main.o: client/tests/test_main.cpp | $(OBJ)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
 $(OBJ)/app.res.o: client/res/app.rc client/res/resource.h client/res/app.manifest \
-                  client/res/copier.ico client/res/paster.ico | $(OBJ)
+                  $(wildcard client/res/*.ico) | $(OBJ)
 	$(WINDRES) -I client/res -O coff -o $@ $<
 
 $(BUILD)/net-clipboard-server: $(wildcard server/*.go) server/go.mod

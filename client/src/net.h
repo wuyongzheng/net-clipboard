@@ -21,6 +21,7 @@
 // paster can never send clipboard data out, whatever the UI does.
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include "config.h"
@@ -44,8 +45,13 @@ enum class NetStatus {
 // PUT the blob. Refused unless the locked mode is Copier.
 NetStatus net_put_clip(const ProxyOptions& proxy, const std::wstring& url, const Bytes& blob, std::string* err);
 
+// Download progress: bytes received so far and the expected total (0 if
+// unknown). Called on the calling thread.
+using NetProgress = std::function<void(uint64_t done, uint64_t total)>;
+
 // GET the blob.
-NetStatus net_get_clip(const ProxyOptions& proxy, const std::wstring& url, Bytes& blob, std::string* err);
+NetStatus net_get_clip(const ProxyOptions& proxy, const std::wstring& url, Bytes& blob, std::string* err,
+                       const NetProgress& progress = nullptr);
 
 // Writes the proxy configuration in effect to the log.
 void net_log_proxy_settings(const ProxyOptions& proxy);

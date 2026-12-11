@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 // parseSize parses a byte count with an optional K, M or G suffix (powers
 // of 1024), e.g. "512M".

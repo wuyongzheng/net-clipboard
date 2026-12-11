@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,6 +11,10 @@ import (
 // MarkerHeader is set on every response of this server. Clients treat a
 // response without it as coming from something in between (a proxy's
 // redirect, warning or block page), see docs/protocol.md.
+// An oversized upload is read and discarded up to this size so that the
+// client receives the 413; beyond it the connection is closed.
+const maxDrain = 1 << 30
+
 const MarkerHeader = "X-Net-Clipboard"
 
 const rootPage = `<!DOCTYPE html>
@@ -71,18 +74,20 @@ func NewHandler(s *Store) http.Handler {
 			http.Error(w, "invalid id", http.StatusBadRequest)
 			return
 		}
-		if r.ContentLength > s.maxClip {
-			http.Error(w, "clip too large", http.StatusRequestEntityTooLarge)
-			return
-		}
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.maxClip))
-		if err != nil {
-			var mbe *http.MaxBytesError
-			if errors.As(err, &mbe) {
-				http.Error(w, "clip too large", http.StatusRequestEntityTooLarge)
-			} else {
+		var data []byte
+		var err error
+		if r.ContentLength <= s.maxClip {
+			data, err = io.ReadAll(io.LimitReader(r.Body, s.maxClip+1))
+			if err != nil {
 				http.Error(w, "read error", http.StatusBadRequest)
+				return
 			}
+		}
+		if r.ContentLength > s.maxClip || int64(len(data)) > s.maxClip {
+			// Read the rest before answering: a client still sending when
+			// the connection closes sees a reset instead of the 413.
+			io.CopyN(io.Discard, r.Body, maxDrain)
+			http.Error(w, "clip too large", http.StatusRequestEntityTooLarge)
 			return
 		}
 		if len(data) == 0 {

@@ -24,7 +24,7 @@ avoiding any third-party code.
 | Request | Response |
 |---|---|
 | `GET /` | `200`, a small HTML page "net-clipboard server is reachable" (for browsers: connectivity checks and proxy confirmations) |
-| `PUT /v1/clip/{id}` with the blob as body | `204`; `400` bad ID or empty body; `413` larger than `-max-clip` |
+| `PUT /v1/clip/{id}` with the blob as body | `204`; `400` bad ID or empty body; `413` larger than `-max-clip` (the server reads and discards up to 1 GB of an oversized body first, so the client receives the 413 instead of a connection reset) |
 | `GET /v1/clip/{id}` | `200` with the blob (`Cache-Control: no-store`); `404` if none |
 | other methods on `/v1/clip/{id}` | `405` |
 
@@ -60,7 +60,7 @@ therefore only decrypts under the ID it was uploaded to.
 All integers little-endian. `str` = `u16 length` + UTF-8 bytes.
 
 ```
-4     magic "NCP2"
+4     magic "NCP3"
 u8    compression   0 = stored, 1 = LZNT1 (RtlCompressBuffer)
 u32   body size before compression (at most 256 MB)
 then the body, compressed or not:
@@ -68,10 +68,13 @@ then the body, compressed or not:
   str   copier host name
   u32   entry count
   then per entry:
-    u8    kind      1 = clipboard format (others are skipped by the reader)
-    str   name      clipboard format name
+    u8    kind      1 = clipboard format, 2 = file, 3 = folder
+                    (unknown kinds are skipped by the reader)
+    str   name      clipboard format name, or the relative path of the file/folder
+    u64   mtime     files: last write time as a FILETIME value (0 = unknown)
+    u32   attrs     files: 1 (FILE_ATTRIBUTE_READONLY) or 0
     u32   length
-    bytes data
+    bytes data      file contents; empty for folders
 ```
 
 The copier compresses the body and keeps the result only if it is smaller.
@@ -80,8 +83,14 @@ works under wine. The better Compression API (cabinet.dll) is not
 implemented in wine, so it could not be tested.
 
 If the packed payload would exceed 32 MB (the server's default `-max-clip`),
-the copier drops entries with the lowest priority first, and logs what it
-dropped.
+the copier drops clipboard formats with the lowest priority first, and logs
+what it dropped. Files and folders are never dropped: if they do not fit, the
+send fails and the error states the size after compression and the limit.
+
+Client and server limits are independent; the client does not learn the
+server's. A clip within the client's limit but over the server's is refused
+with `413`, which the client reports as such, naming `-max-clip`. Either side
+refuses an uncompressed body over 256 MB.
 
 ## Clipboard formats
 
@@ -123,4 +132,52 @@ The list was chosen without testing on real Office. The copier logs each
 format it reads, with size and time, and the names of all formats it saw, so
 the list can be adjusted from a log.
 
-v2 plans another entry kind for files and directories.
+## Files and folders
+
+**Copier.** If the clipboard holds `CF_HDROP` (files copied in Explorer), the
+copier sends those files. Folders are sent recursively, and an entry is sent
+for every folder, so empty folders survive. Directory symlinks and
+junctions are not followed and are logged as skipped. Other reparse points,
+such as OneDrive placeholders, are read like normal files.
+
+Without `CF_HDROP`, the copier looks for virtual files: `FileGroupDescriptorW`
+(or `FileGroupDescriptor`) plus `FileContents`, read through
+`OleGetClipboard()`. Outlook attachments and files inside a ZIP folder in
+Explorer arrive this way. Contents are accepted as `HGLOBAL` or `IStream`. An
+item offered only as `IStorage` is skipped and logged; that is how Outlook
+offers whole messages as `.msg` files.
+
+Each file or folder becomes one entry. Its name is the path relative to the
+copied item's parent, with `/` as the separator, e.g. `Project/src/a.c`.
+Formats are still read as usual, so text, images etc. on the same clipboard
+travel along.
+
+**Names.** Both sides require every path component to be a valid Windows
+name:
+- not empty, `.` or `..`;
+- at most 255 characters;
+- no control characters or `<>:"\|?*`;
+- not ending in a space or dot;
+- not a device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`,
+  `LPT0`–`LPT9`, with or without an extension).
+
+This excludes absolute paths, drive letters and `..` traversal. The copier
+refuses to send such a name, and the paster refuses the whole clip if it
+contains one.
+
+**Paster.**
+1. Deletes everything below `%TEMP%\net-clipboard\`, which holds earlier
+   fetches. It also does this at startup and on fetches without files.
+2. Writes the entries to a new folder `%TEMP%\net-clipboard\<yyyymmdd-hhmmss>\`.
+   Paths may be longer than `MAX_PATH`; `\\?\` paths are used.
+3. For each file:
+   - sets the last write time;
+   - writes a `Zone.Identifier` stream with `ZoneId=3`, the mark Windows uses
+     for files downloaded from the Internet, so that Office opens them in
+     Protected View and SmartScreen warns before running them;
+   - sets the read-only attribute if the source had it.
+4. Puts the top-level items on the clipboard as `CF_HDROP`, together with
+   `Preferred DropEffect` = `DROPEFFECT_COPY` and the transferred clipboard
+   formats. To other applications this looks exactly like a file copy in
+   Explorer: Ctrl+V in Explorer copies the files, and Outlook, Teams etc.
+   attach them.

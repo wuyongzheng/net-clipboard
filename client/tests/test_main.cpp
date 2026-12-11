@@ -7,6 +7,8 @@
 //       proxy; optionally checks that an intercepting server is detected
 #include <windows.h>
 #include <objbase.h>
+#include <ole2.h>
+#include <shlobj.h>
 
 #include <cstdio>
 #include <cstring>
@@ -20,6 +22,7 @@
 #include "../src/payload.h"
 #include "../src/clipboard.h"
 #include "../src/compress.h"
+#include "../src/files.h"
 #include "../src/formats.h"
 
 static int g_failed = 0, g_checks = 0;
@@ -116,6 +119,23 @@ static void test_payload() {
     Bytes extra = stored;
     extra.push_back(0);
     CHECK(!parse_payload(extra, q));
+
+    // Files and folders keep their metadata.
+    Payload f;
+    f.entries.push_back({EntryKind::Directory, "photos", {}, 0, 0});
+    f.entries.push_back({EntryKind::File, "photos/a.jpg", Bytes(1500, 1), 0x01d9000000000001ULL, 0});
+    f.entries.push_back({EntryKind::File, "readme.txt", B("hi"), 0x01d9000000000002ULL, FILE_ATTRIBUTE_READONLY});
+    CHECK(parse_payload(serialize_payload(f), q) && q.entries.size() == 3);
+    for (size_t i = 0; i < 3 && i < q.entries.size(); i++)
+        CHECK(q.entries[i].kind == f.entries[i].kind && q.entries[i].name == f.entries[i].name &&
+              q.entries[i].data == f.entries[i].data && q.entries[i].mtime == f.entries[i].mtime &&
+              q.entries[i].attrs == f.entries[i].attrs);
+    CHECK(f.describe() == "2 files, 1 folder (1.5 KB)");
+    CHECK(f.has_files() && f.file_size() == 1502 && !p.has_files());
+    Payload one;
+    one.entries.push_back({EntryKind::File, "dir/report.pdf", Bytes(10), 0, 0});
+    one.entries.push_back({EntryKind::ClipboardFormat, "CF_UNICODETEXT", Bytes{'x', 0, 0, 0}});
+    CHECK(one.describe() == "\"report.pdf\", text (14 B)");
 }
 
 static void test_compress() {
@@ -156,6 +176,284 @@ static void test_fit_payload() {
     Payload q;
     q.entries.push_back({EntryKind::ClipboardFormat, "Art::GVML ClipFormat", Bytes(10, 1)});
     CHECK(q.describe() == "shapes (10 B)");
+
+    // Files are never dropped; formats are, even important ones.
+    Payload f;
+    f.entries.push_back({EntryKind::File, "big.bin", random_bytes_n(3000), 0, 0});
+    f.entries.push_back({EntryKind::ClipboardFormat, "CF_UNICODETEXT", random_bytes_n(3000)});
+    dropped.clear();
+    CHECK(fit_payload(f, 3500, out, &dropped) && dropped.size() == 1 && f.entries.size() == 1 &&
+          f.entries[0].kind == EntryKind::File);
+    CHECK(!fit_payload(f, 2000, out, &dropped) && f.entries.size() == 1);
+    Payload two;
+    two.entries.push_back({EntryKind::File, "a", random_bytes_n(3000), 0, 0});
+    two.entries.push_back({EntryKind::File, "b", random_bytes_n(3000), 0, 0});
+    CHECK(!fit_payload(two, 4000, out, &dropped) && two.entries.size() == 2);
+}
+
+static void test_valid_path() {
+    for (const char* ok : {"a.txt", "dir/sub/file.bin", "Ünïcødé 名前.docx", "console/x", "com10", ".gitignore",
+                           "a b"})
+        CHECK(valid_relative_path(ok, nullptr));
+    for (const char* bad : {"", "/abs", "a//b", "../x", "a/../b", "./a", "C:/x", "c:x", "a\\b", "x/", "nul",
+                            "CON.txt", "dir/lpt1", "com1.log", "end.", "end ", "a?b", "a*", "a|b", "<a>",
+                            "\"q\"", "tab\there"})
+        if (valid_relative_path(bad, nullptr)) {
+            printf("  accepted invalid path \"%s\"\n", bad);
+            CHECK(false);
+        }
+    CHECK(!valid_relative_path(std::string(256, 'a'), nullptr));
+    CHECK(valid_relative_path(std::string(255, 'a'), nullptr));
+}
+
+static std::wstring temp_dir(const wchar_t* name) {
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    return std::wstring(tmp) + name;
+}
+
+static bool write_test_file(const std::wstring& path, const Bytes& data) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0;
+    bool ok = data.empty() || WriteFile(f, data.data(), (DWORD)data.size(), &n, nullptr);
+    CloseHandle(f);
+    return ok;
+}
+
+static bool read_test_file(const std::wstring& path, Bytes& out) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    out.assign(GetFileSize(f, nullptr), 0);
+    DWORD n = 0;
+    bool ok = out.empty() || (ReadFile(f, out.data(), (DWORD)out.size(), &n, nullptr) && n == out.size());
+    CloseHandle(f);
+    return ok;
+}
+
+static const Entry* find_entry(const Payload& p, const std::string& name) {
+    for (const auto& e : p.entries)
+        if (e.name == name) return &e;
+    return nullptr;
+}
+
+// Copier reads a folder tree, paster stages it; then the staged files go
+// through the clipboard (CF_HDROP) and are read again.
+static void test_files_round_trip() {
+    std::wstring src = temp_dir(L"nc-test-src"), stage = temp_dir(L"nc-test-stage\\");
+    clean_staging(src + L"\\");
+    CreateDirectoryW(src.c_str(), nullptr);
+    std::wstring top = src + L"\\Proj \u00e9";
+    CHECK(CreateDirectoryW(top.c_str(), nullptr));
+    CHECK(CreateDirectoryW((top + L"\\sub").c_str(), nullptr));
+    CHECK(CreateDirectoryW((top + L"\\empty").c_str(), nullptr));
+    Bytes big = random_bytes_n(300000), small = B("hello");
+    CHECK(write_test_file(top + L"\\sub\\data.bin", big));
+    CHECK(write_test_file(top + L"\\readme.txt", small));
+    CHECK(write_test_file(top + L"\\zero.txt", {}));
+    CHECK(write_test_file(src + L"\\single.txt", B("single")));
+    SetFileAttributesW((top + L"\\readme.txt").c_str(), FILE_ATTRIBUTE_READONLY);
+
+    Payload p;
+    std::string err;
+    int statuses = 0;
+    CHECK(add_paths({top, src + L"\\single.txt"}, p, [&](const std::string&) { statuses++; }, &err));
+    CHECK(statuses == 4);
+    const Entry* e = find_entry(p, "Proj \xc3\xa9/sub/data.bin");
+    CHECK(e && e->kind == EntryKind::File && e->data == big && e->mtime != 0);
+    e = find_entry(p, "Proj \xc3\xa9/readme.txt");
+    CHECK(e && e->data == small && e->attrs == FILE_ATTRIBUTE_READONLY);
+    e = find_entry(p, "Proj \xc3\xa9/empty");
+    CHECK(e && e->kind == EntryKind::Directory);
+    CHECK(find_entry(p, "Proj \xc3\xa9/zero.txt") && find_entry(p, "single.txt"));
+    CHECK(p.entries.size() == 7);
+    p.entries.push_back({EntryKind::ClipboardFormat, "CF_UNICODETEXT", Bytes{'x', 0, 0, 0}, 0, 0});
+
+    Payload q;
+    CHECK(parse_payload(serialize_payload(p), q));
+    std::vector<std::wstring> staged;
+    CHECK(stage_files(q, stage, &staged, nullptr, &err));
+    CHECK(staged.size() == 2);
+    if (staged.size() == 2) {
+        CHECK(staged[0].size() > 6 && staged[0].substr(staged[0].size() - 6) == L"Proj \u00e9");
+        Bytes got;
+        std::wstring dir = staged[0];
+        CHECK(read_test_file(dir + L"\\sub\\data.bin", got) && got == big);
+        CHECK(read_test_file(dir + L"\\readme.txt", got) && got == small);
+        CHECK(GetFileAttributesW((dir + L"\\readme.txt").c_str()) & FILE_ATTRIBUTE_READONLY);
+        CHECK(GetFileAttributesW((dir + L"\\empty").c_str()) & FILE_ATTRIBUTE_DIRECTORY);
+        CHECK(read_test_file(staged[1], got) && got == B("single"));
+        Bytes zone;
+        if (read_test_file(staged[1] + L":Zone.Identifier", zone))
+            CHECK(zone == B("[ZoneTransfer]\r\nZoneId=3\r\n"));
+        else
+            printf("note: alternate data streams not supported here; Zone.Identifier not checked\n");
+        // wine has no alternate data streams and creates "name:Zone.Identifier"
+        // files instead, which the copier would rightly refuse to send.
+        if (GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version"))
+            for (const std::wstring& z : {dir + L"\\sub\\data.bin", dir + L"\\readme.txt", dir + L"\\zero.txt"})
+                DeleteFileW((z + L":Zone.Identifier").c_str());
+        HANDLE f = CreateFileW((dir + L"\\sub\\data.bin").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                               OPEN_EXISTING, 0, nullptr);
+        FILETIME ft{};
+        GetFileTime(f, nullptr, nullptr, &ft);
+        CloseHandle(f);
+        const Entry* src_e = find_entry(q, "Proj \xc3\xa9/sub/data.bin");
+        CHECK(src_e && (((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime) == src_e->mtime);
+
+        // Through the clipboard as a file copy, then read back as the copier would.
+        HWND hwnd = CreateWindowW(L"nc-test", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+        CHECK(write_clipboard(hwnd, q, staged, &err));
+        Payload r;
+        std::string seen;
+        CHECK(read_clipboard(hwnd, r, &seen, &err));
+        CHECK(seen.find("CF_HDROP") != std::string::npos && seen.find("Preferred DropEffect") != std::string::npos);
+        bool rok = read_clipboard_files(r, nullptr, &err);
+        if (!rok) printf("  read files: %s\n", err.c_str());
+        CHECK(rok);
+        CHECK(r.entries.size() == q.entries.size());
+        for (const auto& want : q.entries) {
+            const Entry* got_e = find_entry(r, want.name);
+            CHECK(got_e && got_e->kind == want.kind && got_e->data == want.data);
+        }
+        DestroyWindow(hwnd);
+    }
+
+    // A second fetch replaces the first; a bad name is refused.
+    Payload bad;
+    bad.entries.push_back({EntryKind::File, "../evil.txt", B("x"), 0, 0});
+    CHECK(!stage_files(bad, stage, &staged, nullptr, &err) && err.find("invalid file name") != std::string::npos);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((stage + L"*").c_str(), &fd);
+    int children = 0;
+    if (h != INVALID_HANDLE_VALUE) {
+        do children += wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..");
+        while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    CHECK(children == 0);  // previous fetch cleaned up
+    Payload text;
+    text.entries.push_back({EntryKind::ClipboardFormat, "CF_UNICODETEXT", Bytes{'x', 0, 0, 0}, 0, 0});
+    CHECK(stage_files(text, stage, &staged, nullptr, &err) && staged.empty());
+    clean_staging(src + L"\\");
+    RemoveDirectoryW(src.c_str());
+    RemoveDirectoryW(stage.substr(0, stage.size() - 1).c_str());
+}
+
+// A minimal source of virtual files, like Outlook or a ZIP folder: a
+// descriptor list and contents per index (as stream and as memory).
+struct VirtualSource : IDataObject {
+    LONG refs = 1;
+    UINT cf_desc = RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW);
+    UINT cf_contents = RegisterClipboardFormatW(CFSTR_FILECONTENTS);
+    struct Item {
+        std::wstring name;
+        bool dir;
+        Bytes data;
+    };
+    std::vector<Item> items;
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (iid == IID_IUnknown || iid == IID_IDataObject) {
+            *out = this;
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&refs); }
+    ULONG STDMETHODCALLTYPE Release() override { return InterlockedDecrement(&refs); }  // stack object
+    HRESULT STDMETHODCALLTYPE GetData(FORMATETC* fe, STGMEDIUM* m) override {
+        if (fe->cfFormat == cf_desc && (fe->tymed & TYMED_HGLOBAL)) {
+            size_t n = sizeof(FILEGROUPDESCRIPTORW) + (items.size() - 1) * sizeof(FILEDESCRIPTORW);
+            HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, n);
+            auto* g = (FILEGROUPDESCRIPTORW*)GlobalLock(h);
+            g->cItems = (UINT)items.size();
+            for (size_t i = 0; i < items.size(); i++) {
+                FILEDESCRIPTORW& d = g->fgd[i];
+                d.dwFlags = FD_ATTRIBUTES | FD_FILESIZE | FD_WRITESTIME | FD_UNICODE;
+                d.dwFileAttributes = items[i].dir ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+                d.nFileSizeLow = (DWORD)items[i].data.size();
+                d.ftLastWriteTime.dwLowDateTime = 1234;
+                lstrcpynW(d.cFileName, items[i].name.c_str(), MAX_PATH);
+            }
+            GlobalUnlock(h);
+            m->tymed = TYMED_HGLOBAL;
+            m->hGlobal = h;
+            m->pUnkForRelease = nullptr;
+            return S_OK;
+        }
+        if (fe->cfFormat == cf_contents && fe->lindex >= 0 && (size_t)fe->lindex < items.size() &&
+            !items[fe->lindex].dir) {
+            const Bytes& d = items[fe->lindex].data;
+            // Padding, as GlobalSize may report more than the file size.
+            HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, d.size() + 16);
+            memcpy(GlobalLock(h), d.data(), d.size());
+            GlobalUnlock(h);
+            m->pUnkForRelease = nullptr;
+            if (fe->lindex % 2 == 0 && (fe->tymed & TYMED_ISTREAM)) {
+                IStream* s = nullptr;
+                CreateStreamOnHGlobal(h, TRUE, &s);
+                ULARGE_INTEGER size;
+                size.QuadPart = d.size();
+                s->SetSize(size);
+                LARGE_INTEGER end;
+                end.QuadPart = (LONGLONG)d.size();
+                s->Seek(end, STREAM_SEEK_SET, nullptr);  // the reader must rewind
+                m->tymed = TYMED_ISTREAM;
+                m->pstm = s;
+            } else {
+                m->tymed = TYMED_HGLOBAL;
+                m->hGlobal = h;
+            }
+            return S_OK;
+        }
+        return DV_E_FORMATETC;
+    }
+    HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC*, STGMEDIUM*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC* fe) override {
+        return fe->cfFormat == cf_desc || fe->cfFormat == cf_contents ? S_OK : DV_E_FORMATETC;
+    }
+    HRESULT STDMETHODCALLTYPE GetCanonicalFormatEtc(FORMATETC*, FORMATETC* out) override {
+        out->ptd = nullptr;
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE SetData(FORMATETC*, STGMEDIUM*, BOOL) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD dir, IEnumFORMATETC** out) override {
+        if (dir != DATADIR_GET) return E_NOTIMPL;
+        FORMATETC f[2] = {{(CLIPFORMAT)cf_desc, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL},
+                          {(CLIPFORMAT)cf_contents, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL | TYMED_ISTREAM}};
+        return SHCreateStdEnumFmtEtc(2, f, out);
+    }
+    HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC*, DWORD, IAdviseSink*, DWORD*) override {
+        return OLE_E_ADVISENOTSUPPORTED;
+    }
+    HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
+    HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA**) override { return OLE_E_ADVISENOTSUPPORTED; }
+};
+
+static void test_virtual_files() {
+    VirtualSource src;
+    Bytes a = random_bytes_n(100000), b = B("second file");
+    src.items.push_back({L"Attachments", true, {}});
+    src.items.push_back({L"Attachments\\report.pdf", false, a});  // index 1: memory
+    src.items.push_back({L"notes.txt", false, b});                 // index 2: stream
+    HRESULT hr = OleSetClipboard(&src);
+    CHECK(SUCCEEDED(hr));
+    Payload p;
+    std::string err;
+    bool ok = read_clipboard_files(p, nullptr, &err);
+    if (!ok) printf("  virtual files: %s\n", err.c_str());
+    CHECK(ok);
+    CHECK(p.entries.size() == 3);
+    const Entry* e = find_entry(p, "Attachments");
+    CHECK(e && e->kind == EntryKind::Directory);
+    e = find_entry(p, "Attachments/report.pdf");
+    CHECK(e && e->kind == EntryKind::File && e->data == a && e->mtime == 1234);
+    e = find_entry(p, "notes.txt");
+    CHECK(e && e->data == b);
+    OleSetClipboard(nullptr);
 }
 
 static LRESULT CALLBACK test_wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) { return DefWindowProcW(h, m, w, l); }
@@ -200,7 +498,7 @@ static void test_clipboard_round_trip() {
     p.entries.push_back({EntryKind::ClipboardFormat, "PNG", png});
     p.entries.push_back({EntryKind::ClipboardFormat, "CF_ENHMETAFILE", emf_bytes});
     p.entries.push_back({EntryKind::ClipboardFormat, "Embed Source", Bytes(10, 1)});  // not allowed
-    CHECK(write_clipboard(hwnd, p, &err));
+    CHECK(write_clipboard(hwnd, p, {}, &err));
 
     Payload q;
     std::string seen;
@@ -340,9 +638,15 @@ static void e2e_round_trip(const ProxyOptions& proxy, const std::wstring& server
     bool ok = net_put_clip(proxy, url, blob, &err) == NetStatus::Ok;
     if (!ok) printf("put: %s\n", err.c_str());
     CHECK(ok);
-    ok = net_get_clip(proxy, url, got, &err) == NetStatus::Ok;
+    int calls = 0;
+    uint64_t last_total = 0;
+    ok = net_get_clip(proxy, url, got, &err, [&](uint64_t, uint64_t total) {
+             calls++;
+             last_total = total;
+         }) == NetStatus::Ok;
     if (!ok) printf("get: %s\n", err.c_str());
     CHECK(ok && got == blob);
+    CHECK(calls >= 1 && last_total == blob.size());
     Payload q;
     CHECK(decrypt_blob(k, got, plain, &err) && parse_payload(plain, q) && q.entries.size() == 1 &&
           q.entries[0].data == p.entries[0].data);
@@ -371,6 +675,12 @@ static void e2e(const std::wstring& addr) {
     ProxyOptions direct;
     direct.mode = ProxyMode::None;
     e2e_round_trip(direct, L"http://" + addr);
+    // The server's own limit (default 32 MB), reported precisely.
+    std::string err;
+    Keys k{Bytes(32, 3), Bytes(32, 4)};
+    CHECK(net_put_clip(direct, clip_url(L"http://" + addr, k.id), Bytes(33u << 20, 7), &err) == NetStatus::Failed);
+    printf("oversized upload: %s\n", err.c_str());
+    CHECK(err.find("-max-clip") != std::string::npos);
     ProxyOptions manual;
     manual.mode = ProxyMode::Manual;
     manual.address = addr;
@@ -378,7 +688,7 @@ static void e2e(const std::wstring& addr) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    OleInitialize(nullptr);
     if ((argc == 4 || argc == 5) && wcscmp(argv[1], L"--e2e") == 0) {
         log_init(argv[3]);
         e2e(argv[2]);
@@ -394,6 +704,9 @@ int wmain(int argc, wchar_t** argv) {
         test_compress();
         test_fit_payload();
         test_clipboard_round_trip();
+        test_valid_path();
+        test_files_round_trip();
+        test_virtual_files();
         test_hotkey();
         test_url();
         test_dpapi();

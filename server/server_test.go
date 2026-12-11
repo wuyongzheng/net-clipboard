@@ -123,3 +123,26 @@ func TestParseSize(t *testing.T) {
 		}
 	}
 }
+
+// An oversized upload over a real connection gets the 413, whether or not
+// the size is announced in advance. (Go's client tolerates an early answer;
+// WinINet does not, which `make e2e` checks.)
+func TestOversizedUploadGets413(t *testing.T) {
+	srv := httptest.NewServer(NewHandler(NewStore(1000, 10000, 10)))
+	defer srv.Close()
+	for _, chunked := range []bool{false, true} {
+		var body io.Reader = bytes.NewReader(make([]byte, 4<<20))
+		if chunked {
+			body = io.MultiReader(body) // hides the length: chunked encoding
+		}
+		req, _ := http.NewRequest("PUT", srv.URL+"/v1/clip/"+id('a'), body)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("chunked=%v: %v", chunked, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 413 {
+			t.Fatalf("chunked=%v: status %d", chunked, resp.StatusCode)
+		}
+	}
+}

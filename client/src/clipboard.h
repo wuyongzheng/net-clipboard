@@ -1,12 +1,13 @@
-// Reading and writing the Windows clipboard as payload entries. Only a fixed
-// list of formats is transferred: CF_UNICODETEXT, "HTML Format",
-// "Rich Text Format" and images (as "PNG"; CF_DIB is converted to PNG).
-// Must be called on a thread with COM initialized (for image conversion).
+// Reading and writing the Windows clipboard as payload entries. Only the
+// formats allow-listed in formats.cpp are transferred (CF_DIB is converted
+// to PNG). Files are handled by files.h. Must be called on a thread with COM
+// initialized (for image conversion).
 #pragma once
 
 #include <windows.h>
 
 #include <string>
+#include <vector>
 
 #include "payload.h"
 
@@ -14,5 +15,7 @@
 // formats on the clipboard, for the log.
 bool read_clipboard(HWND owner, Payload& out, std::string* seen, std::string* err);
 
-// Replaces the clipboard content with the payload's entries.
-bool write_clipboard(HWND owner, const Payload& p, std::string* err);
+// Replaces the clipboard content with the payload's clipboard formats and,
+// if files is not empty, those files (full paths) as a file copy (CF_HDROP
+// with "Preferred DropEffect" = copy), as Explorer does.
+bool write_clipboard(HWND owner, const Payload& p, const std::vector<std::wstring>& files, std::string* err);

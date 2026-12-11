@@ -2,6 +2,8 @@
 
 #define IDI_COPIER 101
 #define IDI_PASTER 102
+#define IDI_COPIER_BUSY 103
+#define IDI_PASTER_BUSY 104
 
 #define IDD_SETTINGS 200
 #define IDC_COPIER 201

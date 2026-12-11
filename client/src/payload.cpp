@@ -5,9 +5,8 @@
 #include "compress.h"
 #include "formats.h"
 
-static const char kPayloadMagic[4] = {'N', 'C', 'P', '2'};
+static const char kPayloadMagic[4] = {'N', 'C', 'P', '3'};
 static const uint8_t kStored = 0, kLznt1 = 1;
-static const size_t kMaxRawSize = 256u * 1024 * 1024;
 
 uint64_t Payload::data_size() const {
     uint64_t n = 0;
@@ -15,13 +14,45 @@ uint64_t Payload::data_size() const {
     return n;
 }
 
+uint64_t Payload::file_size() const {
+    uint64_t n = 0;
+    for (const auto& e : entries)
+        if (e.kind == EntryKind::File) n += e.data.size();
+    return n;
+}
+
+bool Payload::has_files() const {
+    for (const auto& e : entries)
+        if (e.kind != EntryKind::ClipboardFormat) return true;
+    return false;
+}
+
+static std::string count_of(size_t n, const char* one, const char* many) {
+    return std::to_string(n) + " " + (n == 1 ? one : many);
+}
+
 std::string Payload::describe() const {
-    std::string s;
+    std::string s, first_file;
+    size_t files = 0, dirs = 0;
     for (const auto& e : entries) {
+        if (e.kind == EntryKind::File) {
+            if (files++ == 0) first_file = e.name.substr(e.name.rfind('/') + 1);
+            continue;
+        }
+        if (e.kind == EntryKind::Directory) {
+            dirs++;
+            continue;
+        }
         if (!s.empty()) s += ", ";
         const FormatSpec* f = find_format(e.name);
         s += f ? f->friendly : e.name;
     }
+    std::string f;
+    if (files == 1 && dirs == 0)
+        f = "\"" + first_file + "\"";
+    else if (files || dirs)
+        f = count_of(files, "file", "files") + (dirs ? ", " + count_of(dirs, "folder", "folders") : "");
+    if (!f.empty()) s = s.empty() ? f : f + ", " + s;
     if (s.empty()) s = "nothing";
     return s + " (" + format_size(data_size()) + ")";
 }
@@ -91,6 +122,8 @@ Bytes serialize_payload(const Payload& p, bool compress) {
     for (const auto& e : p.entries) {
         w.u8((uint8_t)e.kind);
         w.str(e.name);
+        w.u64(e.mtime);
+        w.u32(e.attrs);
         w.u32((uint32_t)e.data.size());
         w.raw(e.data.data(), e.data.size());
     }
@@ -112,7 +145,7 @@ bool parse_payload(const Bytes& packed, Payload& out) {
     uint8_t method = packed[4];
     size_t raw_size = 0;
     for (int i = 0; i < 4; i++) raw_size |= (size_t)packed[5 + i] << (8 * i);
-    if (raw_size > kMaxRawSize) return false;
+    if (raw_size > kMaxPayloadRaw) return false;
     Bytes body;
     if (method == kStored) {
         if (packed.size() - header != raw_size) return false;
@@ -132,10 +165,12 @@ bool parse_payload(const Bytes& packed, Payload& out) {
         Entry e;
         uint8_t kind = r.u8();
         e.name = r.str();
+        e.mtime = r.u64();
+        e.attrs = r.u32();
         uint32_t len = r.u32();
         e.data = r.bytes(len);
-        if (r.ok && kind == (uint8_t)EntryKind::ClipboardFormat) {
-            e.kind = EntryKind::ClipboardFormat;
+        if (r.ok && kind >= (uint8_t)EntryKind::ClipboardFormat && kind <= (uint8_t)EntryKind::Directory) {
+            e.kind = (EntryKind)kind;
             out.entries.push_back(std::move(e));
         }
     }
@@ -147,10 +182,11 @@ bool fit_payload(Payload& p, size_t limit, Bytes& out, std::vector<std::string>*
         out = serialize_payload(p);
         if (out.size() <= limit) return true;
         if (p.entries.size() <= 1) return false;
-        // Drop the lowest-priority entry; among equals, the last one.
-        size_t victim = 0;
+        // Drop the lowest-priority format; among equals, the last one.
+        size_t victim = p.entries.size();
         int lowest = 1 << 30;
         for (size_t i = 0; i < p.entries.size(); i++) {
+            if (p.entries[i].kind != EntryKind::ClipboardFormat) continue;
             const FormatSpec* f = find_format(p.entries[i].name);
             int prio = f ? f->priority : 0;
             if (prio <= lowest) {
@@ -158,6 +194,7 @@ bool fit_payload(Payload& p, size_t limit, Bytes& out, std::vector<std::string>*
                 victim = i;
             }
         }
+        if (victim == p.entries.size()) return false;  // only files left
         if (dropped) dropped->push_back(p.entries[victim].name);
         p.entries.erase(p.entries.begin() + victim);
     }

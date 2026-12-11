@@ -107,7 +107,7 @@ covered by automated tests. After changing them, check them by hand:
 
 ## Icons
 
-`client/res/copier.ico` and `paster.ico` are generated and committed. After
+`client/res/*.ico` (normal and busy variants) are generated and committed. After
 changing `tools/make_icons.py`, run `python3 tools/make_icons.py`.
 
 ## Versioning
