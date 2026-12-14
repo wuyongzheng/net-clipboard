@@ -21,6 +21,24 @@ net-clipboard-server [options]
 ```
 
 At least one of `-http` and `-https` is required; both may be used at once.
+
+Examples:
+
+```
+# HTTPS only
+net-clipboard-server -https :443 -cert fullchain.pem -key privkey.pem
+
+# plain HTTP only, on port 8080 (client server URL: http://HOST:8080)
+net-clipboard-server -http :8080
+
+# both
+net-clipboard-server -http :8080 -https :443 -cert fullchain.pem -key privkey.pem
+```
+
+Over plain HTTP, clips are still end-to-end encrypted, but the clip ID, sizes
+and timing are visible to anyone on the path, and a proxy can modify
+responses (the client detects a modified clip and refuses it).
+
 The server logs one line per request to stderr (no clip content, and only the
 first 8 characters of the clip ID).
 

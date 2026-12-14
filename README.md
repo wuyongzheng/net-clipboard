@@ -141,8 +141,18 @@ your TLS certificate:
 net-clipboard-server -https :443 -cert fullchain.pem -key privkey.pem
 ```
 
-Check from a browser: `https://clip.example.com/` should show
-"net-clipboard server is reachable". All options and a systemd example with
+or, without a certificate, over plain HTTP on port 8080:
+
+```
+net-clipboard-server -http :8080
+```
+
+Clips stay end-to-end encrypted either way, but over plain HTTP the clip ID
+and the server's responses are visible on the network.
+
+Check from a browser: `https://clip.example.com/` (or
+`http://clip.example.com:8080/`) should show "net-clipboard server is
+reachable". All options and a systemd example with
 Let's Encrypt are in [docs/server.md](docs/server.md).
 
 ## Client setup (Windows 10 or later)
@@ -162,7 +172,7 @@ Let's Encrypt are in [docs/server.md](docs/server.md).
    - **Mode**: *Copier* on the Internet PC, *Paster* on the corporate PC.
      Choose carefully; afterwards the mode can only be changed by editing
      `mode=` in `net-clipboard.ini` and restarting the program.
-   - **Server URL**: e.g. `https://clip.example.com` (or `https://host:8443`,
+   - **Server URL**: e.g. `http://clip.example.com:8080` (or `https://host:8443`,
      or `http://...`).
    - **Username** and **password**: the same on both PCs. They are
      case-sensitive. The password is not stored; a derived key is, protected
