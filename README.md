@@ -3,15 +3,9 @@
 One-way clipboard transfer from an Internet-connected Windows PC to a Windows
 PC on a restricted (proxied) network, through a small server you run.
 
-<!-- screenshot: docs/images/tray-menus.png
-     Two tray menus side by side (or two images in a table): the copier menu
-     (Send clipboard, Settings..., Open log, Exit) and the paster menu
-     (Fetch and paste, Fetch to clipboard, Settings..., Open log, Exit).
-     PNG at 100% display scaling, cropped tight. Then replace this comment:
 | Copier (Internet PC) | Paster (corporate PC) |
 |---|---|
 | ![Copier tray menu](docs/images/tray-copier.png) | ![Paster tray menu](docs/images/tray-paster.png) |
--->
 
 - **Copier** (Internet PC): press a hotkey to send the current clipboard to the
   server.
@@ -203,11 +197,7 @@ Check from a browser: `https://clip.example.com/` should show
    (`net-clipboard.log`) are kept next to the exe.
 2. Run it. On first start the settings dialog appears:
 
-   <!-- screenshot: docs/images/settings.png
-        The settings dialog of a configured paster (password field showing
-        its grey hint). Then replace this comment with:
    ![Settings dialog](docs/images/settings.png)
-   -->
 
    - **Mode**: *Copier* on the Internet PC, *Paster* on the corporate PC.
      Choose carefully; afterwards the mode can only be changed by editing
@@ -264,13 +254,6 @@ While a transfer runs, the tray arrow turns orange, a "Sending..." or
 "Fetching..." notification appears, and the tray icon's tooltip shows the
 current step (e.g. *Uploading 12.3 MB*). A notification with the result
 replaces it.
-
-<!-- screenshot: docs/images/notification.png
-     The paster's result notification, e.g. "Pasted" with
-     "2 files, 1 folder (1.5 KB), copied 1 min ago on HOME-PC". Then replace this
-     comment with:
-![Notification after a fetch](docs/images/notification.png)
--->
 
 **Files.** Received files are written to `%TEMP%\net-clipboard\` and put on
 the clipboard as a file copy, so Ctrl+V works as with local files. They stay
