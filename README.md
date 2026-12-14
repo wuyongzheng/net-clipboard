@@ -3,6 +3,16 @@
 One-way clipboard transfer from an Internet-connected Windows PC to a Windows
 PC on a restricted (proxied) network, through a small server you run.
 
+<!-- screenshot: docs/images/tray-menus.png
+     Two tray menus side by side (or two images in a table): the copier menu
+     (Send clipboard, Settings..., Open log, Exit) and the paster menu
+     (Fetch and paste, Fetch to clipboard, Settings..., Open log, Exit).
+     PNG at 100% display scaling, cropped tight. Then replace this comment:
+| Copier (Internet PC) | Paster (corporate PC) |
+|---|---|
+| ![Copier tray menu](docs/images/tray-copier.png) | ![Paster tray menu](docs/images/tray-paster.png) |
+-->
+
 - **Copier** (Internet PC): press a hotkey to send the current clipboard to the
   server.
 - **Paster** (restricted PC): press a hotkey to fetch it from the server, put
@@ -59,34 +69,73 @@ setting:
 - **Nothing to install.** It is a single portable `.exe` with no runtime
   dependencies, plus a single static Linux binary for the server.
 
-> **Check your company's policy first.** net-clipboard uses the proxy like
-> any browser, and it only brings data in. But because clips are end-to-end
-> encrypted, the proxy cannot inspect them, including its virus scanning of
-> files. The corporate PC's own antivirus still scans received files when
-> they are written to disk, and they are marked as downloaded from the
-> Internet. Some organizations restrict which tools and external servers may
-> be used. Make sure using it is allowed where you work.
-
 ## How it works
 
-```
-Internet PC                      server                     corporate PC
-copier --PUT encrypted clip-->  stores one clip  <--GET--  paster (via HTTP proxy)
-                                per user, in RAM
+```mermaid
+flowchart LR
+  subgraph home["Internet"]
+    C["Internet PC<br/>net-clipboard (copier)"]
+  end
+  S[("net-clipboard server<br/>(yours)<br/>encrypted clips, in memory")]
+  subgraph corp["Corporate network"]
+    X["HTTP proxy<br/>NTLM login, HTTPS inspection"]
+    P["Corporate PC<br/>net-clipboard (paster)"]
+  end
+  C -- "① hotkey: upload encrypted clip (PUT)" --> S
+  S -- "② hotkey: download (GET only)" --> X --> P
 ```
 
-- Your username and password never leave your PC. From them, the program
-  derives (PBKDF2-SHA256, 600 000 iterations) a clip ID, which is sent to the
-  server, and an AES-256 key, which is not.
-- Clips are encrypted and authenticated (AES-256-GCM) before they leave the
-  copier. The server only sees random-looking bytes and cannot read or alter
-  them undetected.
-- The server keeps one clip per ID, in memory only. A new copy replaces the old
-  one. When the server's limits are reached, the least recently used clips are
-  dropped.
-- Without your exact username and password, nobody can find, read or replace
-  your clip. Pick a strong password: anyone who obtains the encrypted clip can
-  try to guess it offline.
+1. On the Internet PC you copy something and press the copier's hotkey. The
+   clipboard is encrypted and uploaded to your server.
+2. On the corporate PC you press the paster's hotkey. It downloads the clip
+   through the company's proxy, decrypts it, puts it on the clipboard and
+   presses Ctrl+V.
+3. Both PCs use the same username and password. From them each PC derives
+   (PBKDF2-SHA256, 600 000 iterations) a clip ID, which is sent to the server,
+   and an AES-256 key, which never leaves the PC.
+4. The server keeps one clip per ID, in memory only. A new copy replaces the
+   old one; when the server's limits are reached, the least recently used
+   clips are dropped.
+
+## Security model
+
+Clips are encrypted and authenticated (AES-256-GCM) on the copier and
+decrypted on the paster. Nothing in between can read them.
+
+| | Server operator | Corporate proxy (even with HTTPS inspection) | Anyone with your username and password |
+|---|---|---|---|
+| Clip content | no | no | yes |
+| Clip ID | yes | yes | yes |
+| Sizes, times, IP addresses | yes | yes, and the server's host name | — |
+| Replace your clip | no (detected) | no (detected) | yes |
+
+**What leaves the corporate PC:** only GET requests carrying the clip ID,
+plus the proxy login, which goes to the proxy, not to the server. No
+clipboard data leaves; this is enforced in the code (see
+[docs/architecture.md](docs/architecture.md#upload-guard-paster-must-never-upload)).
+
+**Limits and your responsibilities**
+
+- **Your password is the whole security.** Anyone who has the clip ID and
+  the encrypted clip (the server, or the proxy) can guess passwords offline.
+  PBKDF2 slows this down but cannot save a weak password. Use a long,
+  random one.
+- **Trust the copier PC.** Whatever is on its clipboard arrives on the
+  corporate PC. The proxy cannot scan encrypted clips. Received files are
+  marked as downloaded from the Internet (Office opens them in Protected View)
+  and are scanned by the corporate PC's antivirus when written to disk.
+- **Auto-paste presses Ctrl+V in the active window.** Pasting text into a
+  terminal can run commands, just as with a manual paste. Auto-paste can be
+  turned off in Settings.
+- **A misbehaving server can withhold a clip or serve an older one of
+  yours, but cannot forge one.** The notification shows when the clip was
+  copied (e.g. "1 min ago"), so a stale clip is visible.
+- **The server has no access control.** Anyone can upload clips under
+  random IDs, which uses memory and can evict yours early. They cannot read
+  or replace yours. Use firewall rules if this matters.
+
+Using net-clipboard may be restricted by your employer's IT policy. Check
+before using it at work.
 
 ## Server setup (Linux)
 
@@ -153,6 +202,13 @@ Check from a browser: `https://clip.example.com/` should show
    `%LOCALAPPDATA%\net-clipboard`. Settings (`net-clipboard.ini`) and the log
    (`net-clipboard.log`) are kept next to the exe.
 2. Run it. On first start the settings dialog appears:
+
+   <!-- screenshot: docs/images/settings.png
+        The settings dialog of a configured paster (password field showing
+        its grey hint). Then replace this comment with:
+   ![Settings dialog](docs/images/settings.png)
+   -->
+
    - **Mode**: *Copier* on the Internet PC, *Paster* on the corporate PC.
      Choose carefully; afterwards the mode can only be changed by editing
      `mode=` in `net-clipboard.ini` and restarting the program.
@@ -208,6 +264,13 @@ While a transfer runs, the tray arrow turns orange, a "Sending..." or
 "Fetching..." notification appears, and the tray icon's tooltip shows the
 current step (e.g. *Uploading 12.3 MB*). A notification with the result
 replaces it.
+
+<!-- screenshot: docs/images/notification.png
+     The paster's result notification, e.g. "Pasted" with
+     "2 files, 1 folder (1.5 KB), copied 1 min ago on HOME-PC". Then replace this
+     comment with:
+![Notification after a fetch](docs/images/notification.png)
+-->
 
 **Files.** Received files are written to `%TEMP%\net-clipboard\` and put on
 the clipboard as a file copy, so Ctrl+V works as with local files. They stay
