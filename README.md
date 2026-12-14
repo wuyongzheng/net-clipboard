@@ -1,15 +1,15 @@
 # net-clipboard
 
-One-way clipboard transfer from an Internet-connected Windows PC to a Windows
-PC on a restricted (proxied) network, through a small server you run.
+One-way clipboard transfer between two Windows PCs, through a small server you
+run.
 
-| Copier (Internet PC) | Paster (corporate PC) |
+| Copier | Paster |
 |---|---|
 | ![Copier tray menu](docs/images/tray-copier.png) | ![Paster tray menu](docs/images/tray-paster.png) |
 
-- **Copier** (Internet PC): press a hotkey to send the current clipboard to the
+- **Copier**: press a hotkey to send the current clipboard to the
   server.
-- **Paster** (restricted PC): press a hotkey to fetch it from the server, put
+- **Paster**: press a hotkey to fetch it from the server, put
   it on the clipboard and paste it (Ctrl+V) into the active window.
 
 Both PCs run the same `net-clipboard.exe`; the mode is chosen on first start.
@@ -24,7 +24,7 @@ Supported content:
   Source Formatting*, *Use Destination Theme*, *Picture*, …), as if both
   apps ran on one PC.
 - files and folders copied in Explorer, plus Outlook attachments and files
-  inside ZIP folders. Ctrl+V on the corporate PC pastes them like a local
+  inside ZIP folders. Ctrl+V on the paster PC pastes them like a local
   file copy: into Explorer, the desktop, an email or a chat.
 
 Embedding or linking as an OLE object (*Paste Special* → "… Object") is not
@@ -70,7 +70,7 @@ flowchart LR
   subgraph home["Internet"]
     C["Internet PC<br/>net-clipboard (copier)"]
   end
-  S[("net-clipboard server<br/>(yours)<br/>encrypted clips, in memory")]
+  S[("net-clipboard server<br/>(yours)<br/>encrypted clips")]
   subgraph corp["Corporate network"]
     X["HTTP proxy<br/>NTLM login, HTTPS inspection"]
     P["Corporate PC<br/>net-clipboard (paster)"]
@@ -80,16 +80,16 @@ flowchart LR
 ```
 
 1. On the Internet PC you copy something and press the copier's hotkey. The
-   clipboard is encrypted and uploaded to your server.
+   clipboard is encrypted and uploaded to your server, replacing the previous
+   clip.
 2. On the corporate PC you press the paster's hotkey. It downloads the clip
    through the company's proxy, decrypts it, puts it on the clipboard and
    presses Ctrl+V.
-3. Both PCs use the same username and password. From them each PC derives
-   (PBKDF2-SHA256, 600 000 iterations) a clip ID, which is sent to the server,
-   and an AES-256 key, which never leaves the PC.
-4. The server keeps one clip per ID, in memory only. A new copy replaces the
-   old one; when the server's limits are reached, the least recently used
-   clips are dropped.
+
+Both PCs use the same username and password; the encryption key derived
+from them never leaves the PCs. Details are in
+[docs/architecture.md](docs/architecture.md) and
+[docs/protocol.md](docs/protocol.md).
 
 ## Security model
 
@@ -134,69 +134,24 @@ before using it at work.
 ## Server setup (Linux)
 
 Download `net-clipboard-server-linux-amd64` (or `-arm64`) from
-[Releases](../../releases/latest), or build it (see
-[docs/building.md](docs/building.md)). It is a single static binary.
+[Releases](../../releases/latest). It is a single static binary. Run it with
+your TLS certificate:
 
 ```
-net-clipboard-server [options]
-
-  -http ADDR         plain HTTP listen address, e.g. :8080
-  -https ADDR        HTTPS listen address, e.g. :443 (needs -cert and -key)
-  -cert FILE         certificate chain, e.g. /etc/letsencrypt/live/HOST/fullchain.pem
-  -key FILE          private key, e.g. /etc/letsencrypt/live/HOST/privkey.pem
-  -max-clip SIZE     largest accepted clip (default 32M)
-  -max-total SIZE    memory for all clips (default 512M)
-  -max-entries N     number of clips (default 10000)
-  -version           print version
+net-clipboard-server -https :443 -cert fullchain.pem -key privkey.pem
 ```
-
-At least one of `-http` and `-https` is required; both may be used at once.
-The server logs one line per request to stderr (no clip content, and only the
-first 8 characters of the clip ID).
-
-### Example: systemd with Let's Encrypt
-
-`/etc/systemd/system/net-clipboard.service`:
-
-```ini
-[Unit]
-Description=net-clipboard server
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-ExecStart=/usr/local/bin/net-clipboard-server -https :443 -cert %d/cert.pem -key %d/key.pem
-LoadCredential=cert.pem:/etc/letsencrypt/live/clip.example.com/fullchain.pem
-LoadCredential=key.pem:/etc/letsencrypt/live/clip.example.com/privkey.pem
-DynamicUser=yes
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
-```
-
-`LoadCredential` lets the unprivileged service read the root-only key files.
-The certificate is read at start, so restart the service after renewal, e.g.
-with `/etc/letsencrypt/renewal-hooks/deploy/net-clipboard.sh`:
-
-```sh
-#!/bin/sh
-systemctl restart net-clipboard
-```
-
-Restarting clears all stored clips; send again if needed.
 
 Check from a browser: `https://clip.example.com/` should show
-"net-clipboard server is reachable".
+"net-clipboard server is reachable". All options and a systemd example with
+Let's Encrypt are in [docs/server.md](docs/server.md).
 
 ## Client setup (Windows 10 or later)
 
 1. Download `net-clipboard.exe` from [Releases](../../releases/latest), or
-   build it with MinGW-w64 or Microsoft C++ Build Tools (see
-   [docs/building.md](docs/building.md)). The release files are listed with
-   their SHA-256 in `SHA256SUMS`. The exe is not code-signed, so Windows
-   SmartScreen may warn on first start (*More info* → *Run anyway*).
+   build it (see [docs/building.md](docs/building.md)). The release files
+   are listed with their SHA-256 in `SHA256SUMS`. The exe is not code-signed,
+   so Windows SmartScreen may warn on first start (*More info* → *Run
+   anyway*).
    Put it in a folder you can write to, e.g.
    `%LOCALAPPDATA%\net-clipboard`. Settings (`net-clipboard.ini`) and the log
    (`net-clipboard.log`) are kept next to the exe.
@@ -255,11 +210,6 @@ Paster (corporate PC):
 From the tray menu: *Fetch and paste* pastes into the window that was active
 before you opened the menu; *Fetch to clipboard* only fills the clipboard.
 
-While a transfer runs, the tray arrow turns orange, a "Sending..." or
-"Fetching..." notification appears, and the tray icon's tooltip shows the
-current step (e.g. *Uploading 12.3 MB*). A notification with the result
-replaces it.
-
 **Files.** Received files are written to `%TEMP%\net-clipboard\` and put on
 the clipboard as a file copy, so Ctrl+V works as with local files. They stay
 there until the next fetch, so you can paste them several times; the next
@@ -268,11 +218,8 @@ deletes them. They are marked as
 downloaded from the Internet: Office opens them in Protected View, and
 Windows warns before running a program.
 
-Sizes: a clip may be at most 32 MB after compression (the server's default
-`-max-clip` is the same; a server with a smaller limit refuses larger clips),
-and files at most 256 MB before compression. Symbolic links and junctions
-inside copied folders are skipped. Whole Outlook messages (as `.msg` files)
-cannot be sent; save them as files first.
+A clip may be at most 32 MB after compression (see
+[size limits](docs/troubleshooting.md#size-limits)).
 
 The program does not paste if you switch to a different window while it is
 fetching; the content is still on the clipboard. Windows does not let it
@@ -281,51 +228,14 @@ Terminals that paste with Ctrl+Shift+V also need a manual paste.
 
 ## Troubleshooting
 
-### "Cannot reach the net-clipboard server" dialog
+If a "Cannot reach the net-clipboard server" dialog appears, the company
+proxy wants you to confirm or log in first: click **Open in browser**,
+confirm the proxy's page, then press the hotkey again.
 
-Some corporate proxies stop the first visit to an unfamiliar site and
-redirect to a page where you must click "agree" (or log in). The program
-notices when something other than the server answers, and shows a dialog
-instead of failing with an obscure error. Click **Open in browser**: your
-server's URL opens, the proxy shows its page, you confirm, and the browser
-ends on "net-clipboard server is reachable". Then press the hotkey again.
-Proxies usually remember the confirmation for a few hours.
-
-The program never follows such redirects or clicks anything itself, and it
-only ever opens the server URL from your settings, never a link received from
-the network.
-
-### Log
-
-Open the log from the tray menu (*Open log*). It records:
-
-- the connection settings in use
-- every HTTP request and response: the request line, headers, status, response
-  headers and timing
-- Windows error details
-
-Bodies are summarized, not recorded. Encrypted clip data is never written, and
-of short text responses such as a proxy's error page only the first 1 KB is
-kept. Clip IDs are shortened, and proxy authentication tokens are replaced by
-`<redacted>`, so you can share the log when asking for help. The log never
-contains clipboard content, passwords or keys. It is rotated at 1 MB
-(`net-clipboard.log.1` keeps the previous part).
-
-| Message | Meaning |
-|---|---|
-| no clip on the server for this username/password | Nothing sent yet, the server was restarted, or the username/password differ between the PCs. |
-| server returned HTTP 407 | The proxy wants a login. Turn on *Log in to the proxy with my Windows account* in Settings. If it is already on, the proxy rejected your account; the log shows which methods it offered (`Proxy-Authenticate`). |
-| HttpSendRequest: error 12007 / 12029 | Cannot resolve or reach the server or proxy. Check the proxy setting; compare with the browser. |
-| Clip too large: The clip is … after compression; this PC's limit is 32.0 MB | Checked on the copier before uploading. Send fewer or smaller files, or zip them first if they compress well. |
-| the server rejected the clip (…) as too large for its limit | The server's `-max-clip` is smaller than the clip. Raise it on the server. |
-| cannot send "…": invalid character in name / reserved device name | A file name that Windows cannot create (e.g. from a ZIP made on another OS). Rename it. |
-| the clip contains an invalid file name | The paster refuses clips with unsafe paths (`..`, drive letters, …). |
-| HttpSendRequest: error 12030 or 12031 (connection aborted or reset) while sending | Often a size limit on uploads in a proxy in between. |
-| cannot decrypt clip | The data was corrupted, or it was sent by a different program version. |
-| the network or proxy answered instead of the net-clipboard server | See the dialog above. If confirming in the browser does not help, the proxy may block the server; the log shows its response. |
-| Hotkey unavailable | Another program uses the hotkey. Choose another one in Settings. |
-| Office content pastes as plain text or picture only | The copier's log lists every clipboard format it saw (`clipboard formats: …`) and what it read. Please report it with that line; the list of transferred formats may need an addition. |
-| dropped "…" to stay within 32.0 MB (copier log) | The copy was too large; less important duplicate formats were left out. |
+For anything else, open the log from the tray menu (*Open log*). It contains
+no clipboard content, passwords or keys, so you can share it when asking for
+help. Common messages and their meaning are listed in
+[docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## License
 

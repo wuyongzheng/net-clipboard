@@ -21,6 +21,7 @@ agent-private memory store.
 
 One-way clipboard transfer: copier (Internet PC) → server → paster (corporate
 PC behind an NTLM, TLS-inspecting HTTP proxy). See README.md (users),
+docs/server.md and docs/troubleshooting.md (more user detail),
 docs/architecture.md, docs/protocol.md, docs/building.md (developers).
 
 ## Build and test
