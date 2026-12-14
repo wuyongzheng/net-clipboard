@@ -48,7 +48,7 @@ $(BUILD)\tests.exe: $(OBJ) $(TEST_OBJS)
 	$(LINK) $(LDFLAGS) /SUBSYSTEM:CONSOLE /OUT:$@ $(TEST_OBJS) $(LIBS)
 
 # NMAKE has no automatic header dependencies: rebuild on any header change.
-$(APP_OBJS) $(OBJ)\test_main.obj: client\src\*.h client\res\resource.h
+$(APP_OBJS) $(OBJ)\test_main.obj: client\src\*.h client\res\resource.h client\res\version.h
 
 {client\src}.cpp{$(OBJ)}.obj::
 	$(CXX) $(CXXFLAGS) /c /Fo$(OBJ)\ $<
@@ -56,7 +56,7 @@ $(APP_OBJS) $(OBJ)\test_main.obj: client\src\*.h client\res\resource.h
 {client\tests}.cpp{$(OBJ)}.obj::
 	$(CXX) $(CXXFLAGS) /c /Fo$(OBJ)\ $<
 
-$(OBJ)\app.res: client\res\app.rc client\res\resource.h client\res\app.manifest \
+$(OBJ)\app.res: client\res\app.rc client\res\resource.h client\res\version.h client\res\app.manifest \
                 client\res\copier.ico client\res\paster.ico client\res\copier_busy.ico \
                 client\res\paster_busy.ico
 	$(RC) /I client\res /fo $@ client\res\app.rc

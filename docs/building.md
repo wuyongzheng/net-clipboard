@@ -110,7 +110,29 @@ covered by automated tests. After changing them, check them by hand:
 `client/res/*.ico` (normal and busy variants) are generated and committed. After
 changing `tools/make_icons.py`, run `python3 tools/make_icons.py`.
 
-## Versioning
+## Versioning and releases
 
-The version is in `client/src/util.h` (`NC_VERSION`), `client/res/app.rc`,
-`client/res/app.manifest` and `server/main.go`. Keep them in step.
+The client's version is defined once, in `client/res/version.h` (the three
+numbers and the `NC_VERSION` string); `app.rc` and the C++ code use it. The
+server's is `version` in `server/main.go`. `make version-check` (part of
+`make check` and of CI) fails if they disagree. The manifest's assembly
+version is fixed at 1.0.0.0 and is not the product version.
+
+To release version X.Y.Z:
+
+1. Set X.Y.Z in `client/res/version.h` and `server/main.go`, run
+   `make check`, and commit.
+2. `git tag vX.Y.Z && git push origin master vX.Y.Z`
+3. The *Release* workflow (`.github/workflows/release.yml`) checks that the
+   tag matches the version, tests the server, runs `make dist` and creates a
+   **draft** release with `net-clipboard.exe`,
+   `net-clipboard-server-linux-amd64`, `net-clipboard-server-linux-arm64` and
+   `SHA256SUMS`, with notes generated from the commits.
+4. On GitHub, open *Releases*, edit the draft's notes if needed, and press
+   *Publish release*.
+
+`make dist` builds the same files locally in `build/dist/`.
+
+The *CI* workflow (`.github/workflows/ci.yml`) builds the client and the
+server and runs the server tests on every push to master and on every pull
+request. The client's unit tests need wine and are run locally only.

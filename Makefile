@@ -28,7 +28,7 @@ TESTS = $(CORE)
 APP_OBJS  = $(APP:%=$(OBJ)/%.o) $(OBJ)/app.res.o
 TEST_OBJS = $(TESTS:%=$(OBJ)/%.o) $(OBJ)/test_main.o
 
-.PHONY: all client server tests check e2e clean
+.PHONY: all client server tests check e2e clean version version-check dist
 
 all: client server
 
@@ -48,7 +48,7 @@ $(OBJ)/%.o: client/src/%.cpp | $(OBJ)
 $(OBJ)/test_main.o: client/tests/test_main.cpp | $(OBJ)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
-$(OBJ)/app.res.o: client/res/app.rc client/res/resource.h client/res/app.manifest \
+$(OBJ)/app.res.o: client/res/app.rc client/res/resource.h client/res/version.h client/res/app.manifest \
                   $(wildcard client/res/*.ico) | $(OBJ)
 	$(WINDRES) -I client/res -O coff -o $@ $<
 
@@ -58,7 +58,7 @@ $(BUILD)/net-clipboard-server: $(wildcard server/*.go) server/go.mod
 $(OBJ):
 	mkdir -p $@
 
-check: tests
+check: tests version-check
 	cd server && $(GO) vet ./... && $(GO) test ./...
 	$(WINE) $(BUILD)/tests.exe
 
@@ -73,6 +73,31 @@ e2e: tests server
 		127.0.0.1:$(E2E_INTERCEPT_PORT); rc=$$?; \
 	kill $$pid $$ipid; echo "server log:"; cat $(BUILD)/e2e-server.log; \
 	echo "client log: $(BUILD)/e2e-client.log"; exit $$rc
+
+# The version is defined in client/res/version.h; server/main.go must agree.
+VERSION := $(shell sed -n 's/^\#define NC_VERSION "\(.*\)"$$/\1/p' client/res/version.h)
+version:
+	@echo $(VERSION)
+version-check:
+	@v="$(VERSION)"; set -e; \
+	[ -n "$$v" ] || { echo "version-check: NC_VERSION not found in client/res/version.h"; exit 1; }; \
+	nums=$$(sed -n 's/^\#define NC_VERSION_\(MAJOR\|MINOR\|PATCH\) \([0-9]*\)$$/\2/p' client/res/version.h | paste -sd.); \
+	[ "$$nums" = "$$v" ] || { echo "version-check: NC_VERSION_MAJOR/MINOR/PATCH ($$nums) != NC_VERSION ($$v)"; exit 1; }; \
+	grep -q "^const version = \"$$v\"$$" server/main.go || \
+		{ echo "version-check: server/main.go does not have version $$v"; exit 1; }; \
+	echo "version $$v"
+
+# Release files in $(BUILD)/dist: the client exe, static Linux servers for
+# amd64 and arm64, and SHA256SUMS. Used by .github/workflows/release.yml.
+DIST = $(BUILD)/dist
+dist: client version-check
+	rm -rf $(DIST) && mkdir -p $(DIST)
+	cp $(BUILD)/net-clipboard.exe $(DIST)/
+	for arch in amd64 arm64; do \
+		(cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) build -trimpath -ldflags=-s \
+			-o ../$(DIST)/net-clipboard-server-linux-$$arch .) || exit 1; \
+	done
+	cd $(DIST) && sha256sum * > SHA256SUMS && cat SHA256SUMS
 
 clean:
 	rm -rf $(BUILD)

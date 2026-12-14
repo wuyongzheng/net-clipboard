@@ -29,7 +29,12 @@ docs/architecture.md, docs/protocol.md, docs/building.md (developers).
 make            # client exe + server
 make check      # go vet/test + client unit tests under wine
 make e2e        # client <-> server round trip under wine
+make dist       # release files in build/dist (used by the release workflow)
 ```
+
+The version lives in `client/res/version.h` and `server/main.go`;
+`make version-check` verifies they agree. Releases are made by pushing a
+`vX.Y.Z` tag (see docs/building.md); the owner pushes and publishes.
 
 Two client toolchains are supported: MinGW-w64 (`Makefile`, used here) and
 MSVC (`Makefile.msvc`, NMAKE on Windows; it cannot be run here). When adding a
@@ -120,6 +125,9 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
   program quits: the owner prefers the simple "at most one fetch in the
   folder" rule. The settings dialog shows the password state as grey hint
   text in the empty field.
+- 2026-12-14: GitHub Actions: CI builds client and server and tests the
+  server (no wine tests in CI). A `v*` tag creates a draft release with the
+  exe, Linux amd64/arm64 servers and SHA256SUMS. The exe is not signed.
 - 2026-12-11: Status feedback without much complexity: busy tray icon, start
   notification, step text in the tooltip, download byte counts. No upload
   percentage (single HttpSendRequest kept for NTLM), no cancel.

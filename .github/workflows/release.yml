@@ -1,0 +1,36 @@
+# Pushing a tag vX.Y.Z builds the release files and creates a draft GitHub
+# release with them. Review the draft on GitHub, then press "Publish release".
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write  # to create the release
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+      - name: Install MinGW-w64 (win32 threads)
+        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64
+      - name: Check the tag matches the version in the code
+        run: |
+          v=$(make -s version)
+          if [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "tag $GITHUB_REF_NAME does not match version $v in client/res/version.h"
+            exit 1
+          fi
+      - name: Test server
+        run: cd server && go vet ./... && go test ./...
+      - name: Build release files
+        run: make dist
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" build/dist/* --draft --verify-tag --generate-notes --title "net-clipboard $GITHUB_REF_NAME"

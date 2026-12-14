@@ -133,8 +133,9 @@ before using it at work.
 
 ## Server setup (Linux)
 
-Build it (see [docs/building.md](docs/building.md)) or copy
-`build/net-clipboard-server` to the server. It is a single static binary.
+Download `net-clipboard-server-linux-amd64` (or `-arm64`) from
+[Releases](../../releases/latest), or build it (see
+[docs/building.md](docs/building.md)). It is a single static binary.
 
 ```
 net-clipboard-server [options]
@@ -191,8 +192,12 @@ Check from a browser: `https://clip.example.com/` should show
 
 ## Client setup (Windows 10 or later)
 
-1. Build `net-clipboard.exe` with MinGW-w64 or Microsoft C++ Build Tools (see
-   [docs/building.md](docs/building.md)). Put it in a folder you can write to, e.g.
+1. Download `net-clipboard.exe` from [Releases](../../releases/latest), or
+   build it with MinGW-w64 or Microsoft C++ Build Tools (see
+   [docs/building.md](docs/building.md)). The release files are listed with
+   their SHA-256 in `SHA256SUMS`. The exe is not code-signed, so Windows
+   SmartScreen may warn on first start (*More info* → *Run anyway*).
+   Put it in a folder you can write to, e.g.
    `%LOCALAPPDATA%\net-clipboard`. Settings (`net-clipboard.ini`) and the log
    (`net-clipboard.log`) are kept next to the exe.
 2. Run it. On first start the settings dialog appears:

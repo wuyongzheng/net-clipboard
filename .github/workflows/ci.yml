@@ -1,0 +1,29 @@
+# Build and test on every push and pull request. The client's unit tests need
+# wine and run locally (make check); here the server is tested and the client
+# is built, which catches most breakage.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+      - name: Install MinGW-w64 (win32 threads)
+        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64
+      - name: Build
+        run: make
+      - name: Test server
+        run: cd server && go vet ./... && go test ./...
+      - name: Check versions agree
+        run: make version-check

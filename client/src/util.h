@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#define NC_VERSION "0.2.0"
+#include "../res/version.h"
 
 using Bytes = std::vector<uint8_t>;
 
