@@ -8,7 +8,7 @@ IDI_PASTER ICON "paster.ico"
 IDI_COPIER_BUSY ICON "copier_busy.ico"
 IDI_PASTER_BUSY ICON "paster_busy.ico"
 
-IDD_SETTINGS DIALOGEX 0, 0, 280, 270
+IDD_SETTINGS DIALOGEX 0, 0, 280, 260
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "net-clipboard settings"
 FONT 8, "MS Shell Dlg 2"
@@ -23,19 +23,18 @@ BEGIN
     EDITTEXT        IDC_USER, 72, 86, 201, 12, ES_AUTOHSCROLL
     LTEXT           "Pass&word:", -1, 7, 106, 62, 8
     EDITTEXT        IDC_PASS, 72, 104, 201, 12, ES_AUTOHSCROLL | ES_PASSWORD
-    LTEXT           "", IDC_PASS_NOTE, 72, 118, 201, 8
-    LTEXT           "&Hotkey:", -1, 7, 134, 62, 8
-    EDITTEXT        IDC_HOTKEY, 72, 132, 201, 12, ES_AUTOHSCROLL
-    LTEXT           "Modifiers: Ctrl, Alt, Shift, Win. Example: Ctrl+Alt+Shift+V", -1, 72, 146, 201, 8
-    AUTOCHECKBOX    "Press Ctrl+&V in the active window after fetching", IDC_PASTE, 72, 160, 201, 10
-    GROUPBOX        "Proxy", -1, 7, 176, 266, 68
-    AUTORADIOBUTTON "Use Windows pro&xy settings (same as the browser)", IDC_PROXY_SYSTEM, 14, 188, 252, 10, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "Ma&nual proxy:", IDC_PROXY_MANUAL, 14, 201, 68, 10
-    AUTORADIOBUTTON "N&o proxy (direct connection)", IDC_PROXY_NONE, 14, 214, 252, 10
-    EDITTEXT        IDC_PROXY_ADDR, 84, 199, 182, 12, ES_AUTOHSCROLL | WS_GROUP
-    AUTOCHECKBOX    "Log in to the proxy with my Windows account (NTLM/&Kerberos)", IDC_PROXY_AUTH, 14, 228, 252, 10
-    DEFPUSHBUTTON   "OK", IDOK, 169, 250, 50, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 223, 250, 50, 14
+    LTEXT           "&Hotkey:", -1, 7, 124, 62, 8
+    EDITTEXT        IDC_HOTKEY, 72, 122, 201, 12, ES_AUTOHSCROLL
+    LTEXT           "Modifiers: Ctrl, Alt, Shift, Win. Example: Ctrl+Alt+Shift+V", -1, 72, 136, 201, 8
+    AUTOCHECKBOX    "Press Ctrl+&V in the active window after fetching", IDC_PASTE, 72, 150, 201, 10
+    GROUPBOX        "Proxy", -1, 7, 166, 266, 68
+    AUTORADIOBUTTON "Use Windows pro&xy settings (same as the browser)", IDC_PROXY_SYSTEM, 14, 178, 252, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Ma&nual proxy:", IDC_PROXY_MANUAL, 14, 191, 68, 10
+    AUTORADIOBUTTON "N&o proxy (direct connection)", IDC_PROXY_NONE, 14, 204, 252, 10
+    EDITTEXT        IDC_PROXY_ADDR, 84, 189, 182, 12, ES_AUTOHSCROLL | WS_GROUP
+    AUTOCHECKBOX    "Log in to the proxy with my Windows account (NTLM/&Kerberos)", IDC_PROXY_AUTH, 14, 218, 252, 10
+    DEFPUSHBUTTON   "OK", IDOK, 169, 240, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 223, 240, 50, 14
 END
 
 VS_VERSION_INFO VERSIONINFO

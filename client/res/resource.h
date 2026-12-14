@@ -12,7 +12,6 @@
 #define IDC_SERVER 204
 #define IDC_USER 205
 #define IDC_PASS 206
-#define IDC_PASS_NOTE 207
 #define IDC_HOTKEY 208
 #define IDC_PASTE 209
 #define IDC_PROXY_SYSTEM 210

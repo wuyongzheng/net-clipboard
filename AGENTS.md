@@ -115,6 +115,11 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
   limits are independent and unchanged (32 MB packed; 256 MB raw). The
   client does not query the server's limit; a 413 is reported as such, so
   the server drains oversized bodies before answering.
+- 2026-12-14: Staged files are deleted on the next fetch, at startup and at
+  shutdown/logoff (`WM_ENDSESSION`), but not on a local copy or when the
+  program quits: the owner prefers the simple "at most one fetch in the
+  folder" rule. The settings dialog shows the password state as grey hint
+  text in the empty field.
 - 2026-12-11: Status feedback without much complexity: busy tray icon, start
   notification, step text in the tooltip, download byte counts. No upload
   percentage (single HttpSendRequest kept for NTLM), no cancel.

@@ -515,6 +515,14 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_TIMER:
             if (wp == kPasteTimerId) paste_on_timer();
             return 0;
+        case WM_ENDSESSION:
+            // Shutdown or logoff: remove fetched files now rather than at the
+            // next start. Startup cleanup still covers crashes and power loss.
+            if (wp && g_cfg.mode == Mode::Paster) {
+                log_info("session ending; removing fetched files");
+                clean_staging(staging_root());
+            }
+            return 0;
         case WM_DESTROY:
             paste_shutdown();
             tray_remove();

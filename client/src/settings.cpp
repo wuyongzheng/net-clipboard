@@ -2,6 +2,8 @@
 
 #include <cwctype>
 
+#include <commctrl.h>
+
 #include "../res/resource.h"
 #include "hotkey.h"
 #include "log.h"
@@ -156,8 +158,11 @@ INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             }
             SetDlgItemTextW(dlg, IDC_SERVER, cfg.server.c_str());
             SetDlgItemTextW(dlg, IDC_USER, cfg.username.c_str());
-            SetDlgItemTextW(dlg, IDC_PASS_NOTE, c->keys_valid ? L"Leave empty to keep the current password."
-                                                              : L"Required. It is not stored; a derived key is.");
+            // Grey hint inside the empty field (shown even when focused). The
+            // password itself is never stored, so there is nothing to show.
+            SendDlgItemMessageW(dlg, IDC_PASS, EM_SETCUEBANNER, TRUE,
+                                (LPARAM)(c->keys_valid ? L"Saved. Type a new one to change it."
+                                                       : L"Required. Only a derived key is stored."));
             SetDlgItemTextW(dlg, IDC_HOTKEY, cfg.hotkey.c_str());
             CheckDlgButton(dlg, IDC_PASTE, cfg.paste_after_fetch ? BST_CHECKED : BST_UNCHECKED);
             CheckDlgButton(dlg,

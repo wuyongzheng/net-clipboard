@@ -93,6 +93,9 @@ the source window may no longer be active, so copying stays a separate step.
 2. On the job thread: `net_get_clip()`, `decrypt_blob()`, `parse_payload()`
    and `stage_files()`. The last cleans `%TEMP%\net-clipboard\` and writes
    any files to a new folder below it.
+   That folder is therefore never more than one fetch: it is also emptied at
+   startup (crashes, power loss) and on `WM_ENDSESSION` (shutdown, logoff).
+   A later local copy does not delete it, nor does quitting the program.
 3. UI thread: `write_clipboard()` with the formats and, if there are files,
    the staged top-level paths as `CF_HDROP` (a normal file copy).
 4. `paste_begin()`, driven by a timer every 30 ms:
@@ -161,6 +164,39 @@ automate this:
 
 Only one such dialog is shown at a time. Detection is generic: no proxy
 addresses or page names are in the code.
+
+### Configuration file
+
+`net-clipboard.ini` lives next to the exe (UTF-16LE, section
+`[net-clipboard]`), written by the settings dialog:
+
+| Key | Meaning |
+|---|---|
+| `mode` | `copier` or `paster`; set once, not editable in the dialog |
+| `server` | server URL |
+| `username` | as typed (trimmed) |
+| `key` | the derived secrets, see below |
+| `hotkey` | e.g. `Ctrl+Alt+Shift+V` |
+| `paste_after_fetch` | `1`/`0` (paster) |
+| `proxy` | `system`, `manual` or `none` |
+| `proxy_address` | `host:port` for `manual` (kept when another mode is chosen) |
+| `proxy_windows_auth` | `1`/`0`: NTLM/Kerberos login to the proxy |
+
+`key` is the hex encoding of `CryptProtectData(id || key)`: the 32-byte clip
+ID and the 32-byte AES key derived from username and password (see
+docs/protocol.md). The password itself is never stored, and it cannot be
+recovered from these values (PBKDF2, 600 000 iterations). DPAPI binds the
+blob to the current Windows user on this PC, so a copied INI is useless
+elsewhere; the client then logs "cannot unprotect the stored key" and asks
+for the password. The value is long (about 650 hex digits) because a DPAPI
+blob wraps the 64 bytes in its own header: version, provider and master-key
+GUIDs, a description string ("net-clipboard key"), algorithm IDs, salt and
+HMAC, and a signature.
+
+The settings dialog leaves the password field empty, with a grey hint
+("Saved. Type a new one to change it."). OK with an empty field keeps the
+stored `key`; a password is required only when there is no valid key or
+the username changed.
 
 ### Logging
 

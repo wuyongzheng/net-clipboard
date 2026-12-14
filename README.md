@@ -212,7 +212,8 @@ replaces it.
 **Files.** Received files are written to `%TEMP%\net-clipboard\` and put on
 the clipboard as a file copy, so Ctrl+V works as with local files. They stay
 there until the next fetch, so you can paste them several times; the next
-fetch, or restarting the program, deletes them. They are marked as
+fetch, restarting the program, or shutting down or logging off Windows
+deletes them. They are marked as
 downloaded from the Internet: Office opens them in Protected View, and
 Windows warns before running a program.
 
