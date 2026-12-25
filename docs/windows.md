@@ -53,6 +53,10 @@ the purple pair of arrows means Both. The arrows turn orange while busy.
 In Both mode the tray menu includes Send and both Fetch actions. Each
 transfer finishes before another can start.
 
+| Copier | Paster | Both |
+|:---:|:---:|:---:|
+| ![Tray menu with Send clipboard](images/tray-copier.png) | ![Tray menu with Fetch and paste and Fetch to clipboard](images/tray-paster.png) | ![Tray menu with Send clipboard and both Fetch actions](images/tray-both.png) |
+
 Choose distinct shortcuts. In Paster and Both modes, Ctrl+V is reserved
 for pasting. If another application has claimed one shortcut, the other
 still works. You can also use the tray menu.
