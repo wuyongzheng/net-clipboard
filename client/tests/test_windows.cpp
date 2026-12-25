@@ -243,9 +243,9 @@ static void test_files_round_trip() {
     CHECK(CreateDirectoryW(top.c_str(), nullptr));
     CHECK(CreateDirectoryW((top + L"\\sub").c_str(), nullptr));
     CHECK(CreateDirectoryW((top + L"\\empty").c_str(), nullptr));
-    Bytes big = random_bytes_n(300000), small = B("hello");
+    Bytes big = random_bytes_n(300000), readme = B("hello");
     CHECK(write_test_file(top + L"\\sub\\data.bin", big));
-    CHECK(write_test_file(top + L"\\readme.txt", small));
+    CHECK(write_test_file(top + L"\\readme.txt", readme));
     CHECK(write_test_file(top + L"\\zero.txt", {}));
     CHECK(write_test_file(src + L"\\single.txt", B("single")));
     SetFileAttributesW((top + L"\\readme.txt").c_str(), FILE_ATTRIBUTE_READONLY);
@@ -258,7 +258,7 @@ static void test_files_round_trip() {
     const Entry* e = find_entry(p, "Proj \xc3\xa9/sub/data.bin");
     CHECK(e && e->kind == EntryKind::File && e->data == big && e->mtime != 0);
     e = find_entry(p, "Proj \xc3\xa9/readme.txt");
-    CHECK(e && e->data == small && e->attrs == FILE_ATTRIBUTE_READONLY);
+    CHECK(e && e->data == readme && e->attrs == FILE_ATTRIBUTE_READONLY);
     e = find_entry(p, "Proj \xc3\xa9/empty");
     CHECK(e && e->kind == EntryKind::Directory);
     CHECK(find_entry(p, "Proj \xc3\xa9/zero.txt") && find_entry(p, "single.txt"));
@@ -275,7 +275,7 @@ static void test_files_round_trip() {
         Bytes got;
         std::wstring dir = staged[0];
         CHECK(read_test_file(dir + L"\\sub\\data.bin", got) && got == big);
-        CHECK(read_test_file(dir + L"\\readme.txt", got) && got == small);
+        CHECK(read_test_file(dir + L"\\readme.txt", got) && got == readme);
         CHECK(GetFileAttributesW((dir + L"\\readme.txt").c_str()) & FILE_ATTRIBUTE_READONLY);
         CHECK(GetFileAttributesW((dir + L"\\empty").c_str()) & FILE_ATTRIBUTE_DIRECTORY);
         CHECK(read_test_file(staged[1], got) && got == B("single"));

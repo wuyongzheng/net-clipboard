@@ -15,10 +15,14 @@ bool control(unsigned char c) { return c < 32 || c == 127; }
 
 std::string local_date(uint64_t seconds) {
     time_t t = static_cast<time_t>(seconds);
-    // Called only on the CLI main thread or the Windows UI thread.
-    auto tm = std::localtime(&t);
+    std::tm local{};
+#ifdef _WIN32
+    if (localtime_s(&local, &t) != 0) return "unknown";
+#else
+    if (!localtime_r(&t, &local)) return "unknown";
+#endif
     char buf[64];
-    if (!tm || !std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", tm)) return "unknown";
+    if (!std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", &local)) return "unknown";
     return buf;
 }
 }  // namespace

@@ -1,5 +1,5 @@
 #include "crypto.h"
-#include <cstring>
+#include <algorithm>
 #include "info.h"
 #include "wire.h"
 
@@ -7,8 +7,10 @@ static const char kSaltPrefix[] = "net-clipboard/v1/";
 
 bool derive_keys(const std::string& u, const std::string& p, Keys& out, std::string* err) {
     Bytes pw(p.begin(), p.end());
-    Bytes salt(kSaltPrefix, kSaltPrefix + strlen(kSaltPrefix));
-    salt.insert(salt.end(), u.begin(), u.end());
+    constexpr size_t prefix_len = sizeof kSaltPrefix - 1;
+    Bytes salt(prefix_len + u.size());
+    auto username = std::copy_n(kSaltPrefix, prefix_len, salt.begin());
+    std::copy(u.begin(), u.end(), username);
     Bytes master;
     bool ok = pbkdf2_sha256(pw, salt, kKdfIterations, 32, master);
     wipe(pw);
@@ -20,8 +22,10 @@ bool derive_keys(const std::string& u, const std::string& p, Keys& out, std::str
 
 namespace {
 Bytes section_aad(const Keys& k, char kind) {
-    Bytes aad{'N','C','B','2',static_cast<uint8_t>(kind)};
-    aad.insert(aad.end(), k.id.begin(), k.id.end());
+    const uint8_t prefix[] = {'N', 'C', 'B', '2', static_cast<uint8_t>(kind)};
+    Bytes aad(sizeof prefix + k.id.size());
+    auto id = std::copy_n(prefix, sizeof prefix, aad.begin());
+    std::copy(k.id.begin(), k.id.end(), id);
     return aad;
 }
 
