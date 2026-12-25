@@ -1,6 +1,21 @@
 #include "protocol.h"
 #include <cstdio>
 
+const char* mode_name(Mode mode) {
+    switch (mode) {
+        case Mode::Copier: return "copier";
+        case Mode::Paster: return "paster";
+        case Mode::Both: return "both";
+        default: return "unset";
+    }
+}
+
+Mode parse_mode(const std::string& name) {
+    for (Mode mode : {Mode::Copier, Mode::Paster, Mode::Both})
+        if (name == mode_name(mode)) return mode;
+    return Mode::Unset;
+}
+
 std::string hex_encode(const uint8_t* p, size_t n) {
     static const char digits[] = "0123456789abcdef";
     std::string out(n * 2, '0');

@@ -16,7 +16,7 @@ using std::runtime_error;
 const char usage[] =
     "Usage: net-clipboard [-v|-q] COMMAND [arguments]\n"
     "  init                           configure this user once\n"
-    "  info, i [--json|-f FIELD]      inspect metadata in either role\n"
+    "  info, i [--json|-f FIELD]      inspect metadata in any mode\n"
     "  copy, cf, copy-file PATH...    send files and directories\n"
     "  paste, pf, paste-file [-f|--force] [DIR]  extract here or in DIR\n"
     "  cs, copy-string [STRING]       send bytes (default: stdin)\n"
@@ -36,7 +36,7 @@ void read_stdin(Bytes& data) {
 }
 
 void send(const Config& cfg, bool bytes, const std::vector<std::string>& args, Feedback feedback) {
-    if (cfg.mode != Mode::Copier) throw runtime_error("paster cannot upload");
+    if (!can_send(cfg.mode)) throw runtime_error("paster cannot upload");
     Payload p;
     using namespace std::chrono;
     p.created_unix_ms = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
@@ -166,10 +166,10 @@ int main(int argc, char** argv) try {
         auto out = format_info(net_get_info(cfg, feedback), opts.json, opts.field);
         write_output(out.data(), out.size());
     } else if (opts.command == Command::CopyFile || opts.command == Command::CopyString) {
-        if (cfg.mode != Mode::Copier) throw runtime_error("paster cannot upload");
+        if (!can_send(cfg.mode)) throw runtime_error("paster cannot upload");
         send(cfg, opts.command == Command::CopyString, opts.args, feedback);
     } else {
-        if (cfg.mode != Mode::Paster) throw runtime_error("paste requires paster mode");
+        if (!can_fetch(cfg.mode)) throw runtime_error("paste requires paster or both mode");
         fetch(cfg, opts.command == Command::PasteString, opts.args.empty() ? "." : opts.args.front(), opts.force, feedback);
     }
     return 0;

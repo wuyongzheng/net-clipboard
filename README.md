@@ -1,28 +1,32 @@
 # net-clipboard
 
-Send clipboard data one way between Windows and headless Linux machines
-through a small server you run. A **copier** sends the current clip. A
-**paster** can only download. The clients enforce that restriction at the
-network layer.
+Share an encrypted clipboard between Windows and headless Linux machines
+through a small server you run. Choose a mode on each machine during setup.
 
-```mermaid
-flowchart LR
-  C["Copier"] -->|PUT encrypted clip| S["Your server"]
-  P["Paster"] -->|GET only| S
-  S -->|Encrypted clip or info| P
-```
+| Mode | Send | Fetch | Clipboard info |
+|---|---|---|---|
+| **Copier** | Yes | No | Yes |
+| **Paster** | No | Yes | Yes |
+| **Both** | Yes | Yes | Yes |
+
+For one-way transfers, use a Copier and a Paster. The Paster enforces its
+upload restriction at the network layer. For two-way transfers, choose
+Both on each machine. You can mix all three modes on one account.
 
 Windows supports hotkeys, text, images, rich Office formats, files and
 folders. Linux supports named files and directories, plain text and binary
 pipelines. Both clients can check what's available without downloading the
 payload.
 
-The server holds one encrypted clip per account in memory. Each upload
-replaces the previous clip. A clip can be fetched multiple times.
+The server holds one encrypted clip per account in memory. The latest
+successful upload wins. You can fetch a clip repeatedly, including one you
+sent yourself. Transfers happen only when you request them.
 
-**Upgrading to 0.4.0** — upgrade the server and both clients together,
-then copy again. The new encrypted metadata and byte strings change the
-wire format. Existing credentials still work.
+**Upgrading to 0.5.0** — Both mode works with 0.4.0 servers and clients.
+Existing settings keep their original mode. For instructions on switching,
+see the [Windows](docs/windows.md) or [Linux](docs/linux.md) guide.
+From versions before 0.4.0, upgrade the server and clients together and
+copy again.
 
 ## Quick start
 
@@ -42,19 +46,18 @@ Omit `-max-age` for indefinite retention subject to memory limits and
 server restarts. For a local test, use `net-clipboard-server -http :8080`.
 See [server setup](docs/server.md) for deployment and limits.
 
-### Configure both ends
+### Configure the clients
 
-Choose a copier and a paster. Use the same server URL, username and strong
-password on both. The server needs no account setup. Either end can run
-Windows or Linux.
+Use the same server URL, username and strong password on each machine.
+The server needs no account setup.
 
 #### Windows 10 or later
 
 Run `net-clipboard.exe` in a writable folder and fill in Settings.
 
-- On the copier, copy normally and press **Ctrl+Alt+Shift+C** to send.
-- On the paster, focus the target and press **Ctrl+Alt+Shift+V**.
-- On either machine, choose **Clipboard info** in the tray menu to see
+- To send, copy normally and press **Ctrl+Alt+Shift+C**.
+- To fetch, focus the target and press **Ctrl+Alt+Shift+V**.
+- In any mode, choose **Clipboard info** in the tray menu to see
   the current clip's age, source, size, formats and filenames.
 
 See the [Windows guide](docs/windows.md) for proxy settings, supported
@@ -66,16 +69,16 @@ Run `net-clipboard init` once. The CLI stores settings in
 `~/.config/net-clipboard/config.ini` by default.
 
 ```sh
-# Copier
+# Copier or Both
 net-clipboard copy ./the-file.pptx
 
-# Paster
+# Paster or Both
 net-clipboard info
 net-clipboard paste ~/Downloads/
 ```
 
-For an unnamed stream, use `net-clipboard cs` on the copier and
-`net-clipboard ps` on the paster. For example, pipe text into `cs` and
+For an unnamed stream, send with `net-clipboard cs` and receive with
+`net-clipboard ps`. For example, pipe text into `cs` and
 redirect `ps` into a file. For scripts, try `net-clipboard i -f revision`
 or `net-clipboard info --json`.
 
@@ -86,7 +89,7 @@ all commands, info fields and exit codes.
 
 Clients encrypt and authenticate contents and metadata. The server sees
 clip IDs, sizes and timing. It has no access control. Use a long random
-password, protect the client configuration and trust the copier before
+password, protect the client configuration and trust the sending machines before
 pasting. Check your organization's policy before use.
 
 The default server limit is 32 MiB per encrypted clip. Clients allow

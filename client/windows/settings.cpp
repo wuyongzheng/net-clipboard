@@ -26,12 +26,14 @@ std::wstring get_text(HWND dlg, int id) {
     return s;
 }
 
-void update_mode_controls(HWND dlg, Ctx* c, Mode prev) {
-    EnableWindow(GetDlgItem(dlg, IDC_PASTE), c->mode == Mode::Paster);
-    // Swap the hotkey to the new mode's default if it was the old default.
-    std::wstring hk = trim(get_text(dlg, IDC_HOTKEY));
-    if (hk.empty() || (prev != Mode::Unset && hk == default_hotkey(prev)))
-        SetDlgItemTextW(dlg, IDC_HOTKEY, c->mode == Mode::Unset ? L"" : default_hotkey(c->mode).c_str());
+void update_mode_controls(HWND dlg, Mode mode) {
+    EnableWindow(GetDlgItem(dlg, IDC_SEND_HOTKEY), can_send(mode));
+    EnableWindow(GetDlgItem(dlg, IDC_FETCH_HOTKEY), can_fetch(mode));
+    EnableWindow(GetDlgItem(dlg, IDC_PASTE), can_fetch(mode));
+    int id = mode == Mode::Both ? IDI_BOTH : mode == Mode::Paster ? IDI_PASTER : IDI_COPIER;
+    HICON icon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(id));
+    SendMessageW(dlg, WM_SETICON, ICON_SMALL, (LPARAM)icon);
+    SendMessageW(dlg, WM_SETICON, ICON_BIG, (LPARAM)icon);
 }
 
 ProxyMode selected_proxy_mode(HWND dlg) {
@@ -54,7 +56,7 @@ void error(HWND dlg, int focus_id, const wchar_t* msg) {
 bool on_ok(HWND dlg, Ctx* c) {
     Config& cfg = *c->cfg;
     if (c->mode == Mode::Unset) {
-        error(dlg, IDC_COPIER, L"Choose whether this PC is the copier or the paster.");
+        error(dlg, IDC_COPIER, L"Choose Copier, Paster or Both.");
         return false;
     }
     std::wstring server = trim(get_text(dlg, IDC_SERVER));
@@ -75,11 +77,22 @@ bool on_ok(HWND dlg, Ctx* c) {
         error(dlg, IDC_PASS, L"Enter the password (it is required for a new or changed username).");
         return false;
     }
-    std::wstring hk = trim(get_text(dlg, IDC_HOTKEY));
-    if (hk.empty()) hk = default_hotkey(c->mode);
-    UINT mods, vk;
-    if (!parse_hotkey(hk, &mods, &vk)) {
-        error(dlg, IDC_HOTKEY, L"Invalid hotkey. Use e.g. Ctrl+Alt+Shift+V (at least one of Ctrl, Alt, Shift, Win).");
+    std::wstring send = trim(get_text(dlg, IDC_SEND_HOTKEY));
+    std::wstring fetch = trim(get_text(dlg, IDC_FETCH_HOTKEY));
+    if (send.empty()) send = kDefaultSendHotkey;
+    if (fetch.empty()) fetch = kDefaultFetchHotkey;
+    UINT send_mods, send_vk, fetch_mods = 0, fetch_vk = 0;
+    if (can_send(c->mode) && !parse_hotkey(send, &send_mods, &send_vk)) {
+        error(dlg, IDC_SEND_HOTKEY, L"Invalid Send hotkey. Use e.g. Ctrl+Alt+Shift+C.");
+        return false;
+    }
+    if (can_fetch(c->mode) && !parse_hotkey(fetch, &fetch_mods, &fetch_vk)) {
+        error(dlg, IDC_FETCH_HOTKEY, L"Invalid Fetch hotkey. Use e.g. Ctrl+Alt+Shift+V.");
+        return false;
+    }
+    if (auto conflict = hotkey_conflict(c->mode, send, fetch)) {
+        bool reserved = fetch_mods == MOD_CONTROL && fetch_vk == 'V';
+        error(dlg, reserved ? IDC_FETCH_HOTKEY : IDC_SEND_HOTKEY, conflict);
         return false;
     }
 
@@ -101,7 +114,8 @@ bool on_ok(HWND dlg, Ctx* c) {
     next.mode = c->mode;
     next.server = server;
     next.username = user;
-    next.hotkey = hk;
+    next.send_hotkey = send;
+    next.fetch_hotkey = fetch;
     next.paste_after_fetch = IsDlgButtonChecked(dlg, IDC_PASTE) == BST_CHECKED;
     Keys keys = *c->keys;
     if (!pass.empty()) {
@@ -129,9 +143,10 @@ bool on_ok(HWND dlg, Ctx* c) {
     }
     cfg = next;
     *c->keys = keys;
-    log_info("settings saved: mode=%s server=%s username=%s hotkey=%s paste_after_fetch=%d connection=%s%s",
+    log_info("settings saved: mode=%s server=%s username=%s send_hotkey=%s fetch_hotkey=%s paste_after_fetch=%d connection=%s%s",
              mode_name(cfg.mode), to_utf8(cfg.server).c_str(), to_utf8(cfg.username).c_str(),
-             to_utf8(cfg.hotkey).c_str(), cfg.paste_after_fetch ? 1 : 0, cfg.proxy.describe().c_str(),
+             to_utf8(cfg.send_hotkey).c_str(), to_utf8(cfg.fetch_hotkey).c_str(),
+             cfg.paste_after_fetch ? 1 : 0, cfg.proxy.describe().c_str(),
              pass.empty() ? "" : " (new key)");
     return true;
 }
@@ -142,14 +157,12 @@ INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_INITDIALOG: {
             c = (Ctx*)lp;
             SetWindowLongPtrW(dlg, DWLP_USER, (LONG_PTR)c);
-            HICON icon = LoadIconW(GetModuleHandleW(nullptr),
-                                   MAKEINTRESOURCEW(c->mode == Mode::Paster ? IDI_PASTER : IDI_COPIER));
-            SendMessageW(dlg, WM_SETICON, ICON_SMALL, (LPARAM)icon);
-            SendMessageW(dlg, WM_SETICON, ICON_BIG, (LPARAM)icon);
             const Config& cfg = *c->cfg;
             if (c->mode == Mode::Copier) CheckDlgButton(dlg, IDC_COPIER, BST_CHECKED);
             if (c->mode == Mode::Paster) CheckDlgButton(dlg, IDC_PASTER, BST_CHECKED);
+            if (c->mode == Mode::Both) CheckDlgButton(dlg, IDC_BOTH, BST_CHECKED);
             if (cfg.mode != Mode::Unset) {
+                EnableWindow(GetDlgItem(dlg, IDC_BOTH), FALSE);
                 EnableWindow(GetDlgItem(dlg, IDC_COPIER), FALSE);
                 EnableWindow(GetDlgItem(dlg, IDC_PASTER), FALSE);
                 SetDlgItemTextW(dlg, IDC_MODE_NOTE, L"To change the mode, edit net-clipboard.ini and restart.");
@@ -163,7 +176,8 @@ INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             SendDlgItemMessageW(dlg, IDC_PASS, EM_SETCUEBANNER, TRUE,
                                 (LPARAM)(c->keys_valid ? L"Saved. Type a new one to change it."
                                                        : L"Required. Only a derived key is stored."));
-            SetDlgItemTextW(dlg, IDC_HOTKEY, cfg.hotkey.c_str());
+            SetDlgItemTextW(dlg, IDC_SEND_HOTKEY, cfg.send_hotkey.c_str());
+            SetDlgItemTextW(dlg, IDC_FETCH_HOTKEY, cfg.fetch_hotkey.c_str());
             CheckDlgButton(dlg, IDC_PASTE, cfg.paste_after_fetch ? BST_CHECKED : BST_UNCHECKED);
             CheckDlgButton(dlg,
                            cfg.proxy.mode == ProxyMode::Manual ? IDC_PROXY_MANUAL
@@ -173,18 +187,25 @@ INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             SetDlgItemTextW(dlg, IDC_PROXY_ADDR, cfg.proxy.address.c_str());
             CheckDlgButton(dlg, IDC_PROXY_AUTH, cfg.proxy.windows_auth ? BST_CHECKED : BST_UNCHECKED);
             update_proxy_controls(dlg);
-            update_mode_controls(dlg, c, Mode::Unset);
+            update_mode_controls(dlg, c->mode);
             SetForegroundWindow(dlg);
+            if (c->mode == Mode::Unset) {
+                // Leave all three radio buttons unselected on first run.
+                SetFocus(GetDlgItem(dlg, IDC_SERVER));
+                return FALSE;
+            }
             return TRUE;
         }
         case WM_COMMAND:
             switch (LOWORD(wp)) {
                 case IDC_COPIER:
-                case IDC_PASTER: {
-                    if (c->cfg->mode != Mode::Unset) break;  // locked
-                    Mode prev = c->mode;
-                    c->mode = LOWORD(wp) == IDC_COPIER ? Mode::Copier : Mode::Paster;
-                    update_mode_controls(dlg, c, prev);
+                case IDC_PASTER:
+                case IDC_BOTH: {
+                    if (c->cfg->mode != Mode::Unset || HIWORD(wp) != BN_CLICKED) break;
+                    if (LOWORD(wp) == IDC_COPIER) c->mode = Mode::Copier;
+                    if (LOWORD(wp) == IDC_PASTER) c->mode = Mode::Paster;
+                    if (LOWORD(wp) == IDC_BOTH) c->mode = Mode::Both;
+                    update_mode_controls(dlg, c->mode);
                     break;
                 }
                 case IDC_PROXY_SYSTEM:

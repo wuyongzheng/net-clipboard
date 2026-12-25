@@ -191,6 +191,14 @@ inline void test_format_metadata() {
 
 // Same protocol assertions under native Linux, MinGW and MSVC.
 inline void test_common() {
+    assert(can_send(Mode::Copier) && !can_fetch(Mode::Copier));
+    assert(!can_send(Mode::Paster) && can_fetch(Mode::Paster));
+    assert(can_send(Mode::Both) && can_fetch(Mode::Both));
+    for (auto mode : {Mode::Unset, static_cast<Mode>(99)})
+        assert(!can_send(mode) && !can_fetch(mode));
+    for (auto mode : {Mode::Copier, Mode::Paster, Mode::Both})
+        assert(parse_mode(mode_name(mode)) == mode);
+    assert(parse_mode("") == Mode::Unset && parse_mode("invalid") == Mode::Unset);
     test_paths_and_payload();
     test_preview();
     test_byte_string();

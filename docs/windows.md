@@ -29,21 +29,38 @@ exact list of clipboard formats.
 
    ![Settings dialog](images/settings.png)
 
-   - **Mode**: *Copier* on the Internet PC, *Paster* on the corporate PC.
-     Choose carefully; afterwards the mode can only be changed by editing
-     `mode=` in `net-clipboard.ini` and restarting the program.
+   - Choose **Copier** to send only, **Paster** to receive only, or **Both**
+     to send and receive. No mode is preselected. The mode is locked
+     after setup. To switch, quit the program, edit `mode=` in
+     `net-clipboard.ini` to `copier`, `paster` or `both`, then restart.
    - **Server URL**: e.g. `http://clip.example.com:8080` (or `https://host:8443`,
      or `http://...`).
    - **Username** and **password**: the same on both PCs. They are
      case-sensitive. The password is not stored; a derived key is, protected
      with your Windows login (DPAPI), so the INI file is useless on another
      PC or account.
-   - **Hotkey**: default Ctrl+Alt+Shift+C (copier) or Ctrl+Alt+Shift+V
-     (paster).
-   - **Press Ctrl+V after fetching** (paster): on by default.
+   - **Send hotkey** defaults to Ctrl+Alt+Shift+C. **Fetch hotkey** defaults
+     to Ctrl+Alt+Shift+V. Only the shortcuts for your mode are active.
+   - **Press Ctrl+V after fetching** is on by default in Paster and Both modes.
    - **Proxy**: see below. The default is fine in most networks.
 3. To start it with Windows, put a shortcut to the exe in
    `shell:startup` (Win+R, type `shell:startup`).
+
+### Hotkeys and tray icons
+
+The blue up arrow means Copier, the green down arrow means Paster, and
+the purple pair of arrows means Both. The arrows turn orange while busy.
+In Both mode the tray menu includes Send and both Fetch actions. Each
+transfer finishes before another can start.
+
+Choose distinct shortcuts. In Paster and Both modes, Ctrl+V is reserved
+for pasting. If another application has claimed one shortcut, the other
+still works. You can also use the tray menu.
+
+An existing Copier or Paster keeps its old `hotkey` setting until you save
+Settings. The new keys are `send_hotkey` and `fetch_hotkey`. If you switch
+an old INI directly to `mode=both`, the old single key has no direction,
+so the program uses the two defaults unless you specify the new keys.
 
 ### Proxy settings
 
@@ -64,7 +81,7 @@ Windows certificate store, so there is nothing to configure for that.
 
 ## Clipboard info
 
-Choose **Clipboard info** on either machine to check the current server
+Choose **Clipboard info** in any mode to check the current server
 clip without downloading the payload. The read-only dialog shows its source,
 copy time, revision, size, formats, file and directory counts, a bounded
 list of top-level names and the expiration time when reported. This works
@@ -83,13 +100,13 @@ copy a named file. A rejected byte string leaves the clipboard unchanged.
 
 ## Windows usage
 
-Copier (Internet PC):
+### Send in Copier or Both mode
 
 1. Copy something as usual (Ctrl+C), including files in Explorer.
 2. Press **Ctrl+Alt+Shift+C**, or choose *Send clipboard* from the tray icon
    menu. A notification confirms what was sent.
 
-Paster (corporate PC):
+### Receive in Paster or Both mode
 
 1. Click into the place you want to paste.
 2. Press **Ctrl+Alt+Shift+V**. The clip is fetched, put on the clipboard and
@@ -98,6 +115,10 @@ Paster (corporate PC):
 
 From the tray menu: *Fetch and paste* pastes into the window that was active
 before you opened the menu; *Fetch to clipboard* only fills the clipboard.
+
+In Both mode you can fetch your own most recent upload. Sending after a
+fetch uploads the current clipboard again, including any staged files.
+There is no automatic upload.
 
 **Files.** Received files are written to `%TEMP%\net-clipboard\` and put on
 the clipboard as a file copy, so Ctrl+V works as with local files. They stay

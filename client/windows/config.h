@@ -6,8 +6,8 @@
 #include "crypto_win.h"
 #include "util.h"
 
-
-const char* mode_name(Mode m);
+inline constexpr wchar_t kDefaultSendHotkey[] = L"Ctrl+Alt+Shift+C";
+inline constexpr wchar_t kDefaultFetchHotkey[] = L"Ctrl+Alt+Shift+V";
 
 enum class ProxyMode { System, Manual, None };
 
@@ -30,7 +30,8 @@ struct Config {
     std::wstring server;    // e.g. https://clip.example.com
     std::wstring username;  // used only for key derivation; never sent
     std::string key_blob;   // hex of DPAPI-protected (id || key); empty if not set
-    std::wstring hotkey;    // e.g. Ctrl+Alt+Shift+C; empty means default for mode
+    std::wstring send_hotkey = kDefaultSendHotkey;
+    std::wstring fetch_hotkey = kDefaultFetchHotkey;
     bool paste_after_fetch = true;
     ProxyOptions proxy;
 
@@ -38,10 +39,8 @@ struct Config {
 };
 
 std::wstring config_path();
-std::wstring default_hotkey(Mode m);
-
-void load_config(Config& c);
-bool save_config(const Config& c);
+void load_config(Config& c, const std::wstring& path = config_path());
+bool save_config(const Config& c, const std::wstring& path = config_path());
 
 // Converts between Keys and the DPAPI-protected hex string stored in the INI.
 bool protect_keys(const Keys& k, std::string& blob_hex);

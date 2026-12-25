@@ -126,10 +126,11 @@ seconds.
   fixtures. The tests check stored bytes, metadata, format selection
   and rejection of truncated clips.
 - `client/tests/e2e.py` uses isolated XDG directories and real client processes.
-  It checks type selection, directory merges, permissions, symlinks, overwrite
-  policy, metadata sizes, script output, binary streams, proxy handling,
-  short downloads, failed writes to `/dev/full` and transfers of Chinese
-  filenames and text between Linux and the Windows test program.
+  It checks all three modes, type selection, directory merges, permissions,
+  symlinks, overwrite policy, metadata sizes, script output, binary streams,
+  proxy handling, short downloads, failed writes to `/dev/full` and transfers of Chinese
+  filenames and text between Linux and the Windows test program. In Both
+  mode it checks reading back a sent clip and re-sending a staged file.
 - `client/tests/test_windows.cpp` (under wine):
   - hex encoding
   - PBKDF2 and HMAC known-answer vectors
@@ -137,7 +138,7 @@ seconds.
   - AES-GCM round trip, plus rejection of tampering, wrong keys and the
     wrong ID
   - payload round trip and rejection of malformed payloads
-  - hotkey parsing
+  - mode selection, legacy INI shortcuts, hotkey parsing and conflicts
   - URL building
   - DPAPI
   - DIB to PNG to DIB round trip
@@ -161,9 +162,16 @@ covered by automated tests. After changing them, check them by hand:
 3. Paster: open the tray menu and use *Fetch and paste*. It should paste into
    the window that was active before.
 4. Paster: confirm the menu has no *Send* item.
-5. Open *Clipboard info* in both modes. Verify the dialog scrolls and
+5. Check that first setup has no selected mode and requires a choice.
+   Reopen Settings after a restart and verify that the choice is locked.
+6. In Both mode, check the purple arrows, all three transfer actions and
+   both hotkeys. Fetch a file and send it back. Verify it still pastes.
+7. Swap the hotkeys. Check that Settings rejects duplicate shortcuts and
+   Ctrl+V in Both mode. If another app owns one shortcut, the other should
+   still work. Check the legacy `hotkey` with a Copier or Paster INI.
+8. Open *Clipboard info* in all three modes. Verify the dialog scrolls and
    previously staged files can still be pasted after it closes.
-6. Download a large clip and check the tray tooltip percentage.
+9. Download a large clip and check the tray tooltip percentage.
 
 ## Icons
 

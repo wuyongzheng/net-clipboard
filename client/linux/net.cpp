@@ -85,7 +85,7 @@ struct Progress {
 
 // A null upload is the only way to issue GET. Never attach a body to it.
 Response request(const Config& cfg, const Bytes* upload, Feedback feedback, bool info = false) {
-    if (locked == Mode::Unset || (upload && locked != Mode::Copier))
+    if (locked == Mode::Unset || (upload && !can_send(locked)))
         throw runtime_error("upload disabled");
     std::string url = cfg.server + "/v1/clip/" + hex_encode(cfg.keys.id);
     Response r;
@@ -151,6 +151,7 @@ void net_lock_mode(Mode mode) {
 }
 
 Bytes net_get_clip(const Config& cfg, Feedback feedback) {
+    if (!can_fetch(locked) || !can_fetch(cfg.mode)) throw std::runtime_error("fetch disabled");
     return request(cfg, nullptr, feedback).body;
 }
 
@@ -164,6 +165,6 @@ ClipInfo net_get_info(const Config& cfg, Feedback feedback) {
 }
 
 void net_put_clip(const Config& cfg, const Bytes& blob, Feedback feedback) {
-    if (locked != Mode::Copier || cfg.mode != Mode::Copier) throw std::runtime_error("upload disabled");
+    if (!can_send(locked) || !can_send(cfg.mode)) throw std::runtime_error("upload disabled");
     request(cfg, &blob, feedback);
 }

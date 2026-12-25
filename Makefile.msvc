@@ -65,7 +65,8 @@ $(OBJ)\zstd.obj: third_party\zstd\zstd.c
 
 $(OBJ)\app.res: client\windows\res\app.rc client\windows\res\resource.h client\common\version.h client\windows\res\app.manifest LICENSE THIRD-PARTY-NOTICES.txt \
                 client\windows\res\copier.ico client\windows\res\paster.ico client\windows\res\copier_busy.ico \
-                client\windows\res\paster_busy.ico
+                client\windows\res\paster_busy.ico \
+                client\windows\res\both.ico client\windows\res\both_busy.ico
 	$(RC) /I . /I client\common /I client\windows\res /fo $@ client\windows\res\app.rc
 
 $(OBJ):

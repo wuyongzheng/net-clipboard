@@ -1,7 +1,7 @@
 # Security model
 
 Clips are encrypted and authenticated (AES-256-GCM) on the copier and
-decrypted on the paster. Both roles can decrypt the metadata locally.
+decrypted on the paster. All three modes can decrypt the metadata locally.
 The server and proxy do not receive the encryption key.
 
 | | Server operator | Corporate proxy (even with HTTPS inspection) | Anyone with your credentials |
@@ -13,7 +13,10 @@ The server and proxy do not receive the encryption key.
 
 The paster sends only GET requests carrying the clip ID to the server.
 Proxy login goes to the proxy. The [upload guard](architecture.md#upload-guard-paster-must-never-upload)
-prevents the paster from sending local clipboard data.
+prevents the paster from sending local clipboard data. Choose **Paster**
+on any machine that must never upload. **Both** allows explicit uploads.
+The server shares one clip across all clients with matching credentials
+and has no record of their local modes.
 
 **Limits and your responsibilities**
 
@@ -21,10 +24,10 @@ prevents the paster from sending local clipboard data.
   the encrypted clip (the server, or the proxy) can guess passwords offline.
   PBKDF2 slows this down but cannot save a weak password. Use a long,
   random one.
-- **Trust the copier PC.** Whatever is on its clipboard arrives on the
-  corporate PC. The proxy cannot scan encrypted clips. Windows files are
-  marked as downloaded from the Internet (Office opens them in Protected View)
-  and are scanned by the corporate PC's antivirus when written to disk.
+- **Trust every machine that can send.** Any Copier or Both client with
+  matching credentials can replace the shared clip. The proxy cannot scan
+  encrypted clips. Windows marks received files as downloaded from the
+  Internet so that applications such as Office can use Protected View.
 - **Auto-paste presses Ctrl+V in the active window.** Pasting text into a
   terminal can run commands, just as with a manual paste. Auto-paste can be
   turned off in Settings.

@@ -2,7 +2,7 @@
 """Generate the tray icons in client/windows/res/.
 
 Pure Python, no third-party modules. Draws a clipboard with an up arrow
-(copier, blue) or down arrow (paster, green) at 16, 32 and 48 pixels. The
+(copier, blue) or down arrow (paster, green), or both at 16, 32 and 48 pixels. The
 *_busy variants, shown while a transfer runs, have an orange arrow.
 
 Usage: python3 tools/make_icons.py
@@ -36,14 +36,20 @@ def in_triangle(x, y, a, b, c):
     return not (neg and pos)
 
 
-def shapes(up, color):
+def shapes(direction, color):
     """Shapes on a 32x32 design canvas, painted in order."""
     s = [
         (lambda x, y: in_round_rect(x, y, 4, 3, 28, 31, 3), BOARD),
         (lambda x, y: in_round_rect(x, y, 7, 7, 25, 28, 1), PAPER),
         (lambda x, y: in_round_rect(x, y, 10.5, 1, 21.5, 7.5, 2), CLIP),
     ]
-    if up:
+    if direction == "both":
+        # Two adjacent arrows, each wide enough for the 16px tray icon.
+        s.append((lambda x, y: 10 <= x <= 13 and 15 <= y <= 25.5, color))
+        s.append((lambda x, y: in_triangle(x, y, (7, 16), (16, 16), (11.5, 9)), color))
+        s.append((lambda x, y: 19 <= x <= 22 and 9.5 <= y <= 20, color))
+        s.append((lambda x, y: in_triangle(x, y, (16, 19), (25, 19), (20.5, 26)), color))
+    elif direction == "copier":
         s.append((lambda x, y: 13.5 <= x <= 18.5 and 15 <= y <= 25.5, color))
         s.append((lambda x, y: in_triangle(x, y, (9.5, 16.5), (22.5, 16.5), (16, 9.5)), color))
     else:
@@ -52,8 +58,8 @@ def shapes(up, color):
     return s
 
 
-def render(size, up, color):
-    sh = shapes(up, color)
+def render(size, direction, color):
+    sh = shapes(direction, color)
     rows = []
     for py in range(size):
         row = []
@@ -91,8 +97,8 @@ def ico_entry(size, rows):
     return hdr + pix + mask
 
 
-def write_ico(path, up, color):
-    images = [ico_entry(s, render(s, up, color)) for s in SIZES]
+def write_ico(path, direction, color):
+    images = [ico_entry(s, render(s, direction, color)) for s in SIZES]
     out = struct.pack("<HHH", 0, 1, len(images))
     offset = 6 + 16 * len(images)
     for s, img in zip(SIZES, images):
@@ -105,11 +111,15 @@ def write_ico(path, up, color):
 
 def main():
     res = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "client", "windows", "res")
-    write_ico(os.path.join(res, "copier.ico"), True, (0x1E, 0x6F, 0xD9, 255))
-    write_ico(os.path.join(res, "paster.ico"), False, (0x1F, 0x9D, 0x55, 255))
+    colors = {
+        "copier": (0x1E, 0x6F, 0xD9, 255),
+        "paster": (0x1F, 0x9D, 0x55, 255),
+        "both": (0x7B, 0x3E, 0xC6, 255),
+    }
     busy = (0xF0, 0x8C, 0x00, 255)
-    write_ico(os.path.join(res, "copier_busy.ico"), True, busy)
-    write_ico(os.path.join(res, "paster_busy.ico"), False, busy)
+    for mode, color in colors.items():
+        write_ico(os.path.join(res, mode + ".ico"), mode, color)
+        write_ico(os.path.join(res, mode + "_busy.ico"), mode, busy)
 
 
 if __name__ == "__main__":

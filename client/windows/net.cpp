@@ -214,7 +214,7 @@ struct Response {
 bool request(const ProxyOptions& proxy, const wchar_t* verb, const std::wstring& url, const Bytes* body,
              Response& resp, std::string* err, const NetProgress* progress = nullptr, bool info = false) {
     // Upload guard (see net.h).
-    if (wcscmp(verb, L"GET") != 0 && net_locked_mode() != Mode::Copier) {
+    if ((body || wcscmp(verb, L"GET") != 0) && !can_send(net_locked_mode())) {
         log_error("REFUSED %ls request: this program is in %s mode and never uploads", verb,
                   mode_name(net_locked_mode()));
         if (err) *err = "refused: upload is disabled in this mode";
@@ -357,7 +357,7 @@ NetStatus failure(const Response& r, const ProxyOptions& proxy, std::string* err
 }  // namespace
 
 NetStatus net_put_clip(const ProxyOptions& proxy, const std::wstring& url, const Bytes& blob, std::string* err) {
-    if (net_locked_mode() != Mode::Copier) {
+    if (!can_send(net_locked_mode())) {
         log_error("REFUSED upload: this program is in %s mode", mode_name(net_locked_mode()));
         if (err) *err = "refused: upload is disabled in this mode";
         return NetStatus::Failed;
@@ -376,6 +376,10 @@ NetStatus net_put_clip(const ProxyOptions& proxy, const std::wstring& url, const
 
 NetStatus net_get_clip(const ProxyOptions& proxy, const std::wstring& url, Bytes& blob, std::string* err,
                        const NetProgress& progress) {
+    if (!can_fetch(net_locked_mode())) {
+        if (err) *err = "refused: fetch is disabled in this mode";
+        return NetStatus::Failed;
+    }
     Response r;
     if (!request(proxy, L"GET", url, nullptr, r, err, &progress)) return NetStatus::Failed;
     if (r.from_server && r.status == 200) {

@@ -16,7 +16,7 @@ std::string host_name() {
 
 void run_send(Job* j, const StatusFn& set_status) {
     // Paster: there is no upload path. net_put_clip() also refuses.
-    if (net_locked_mode() != Mode::Copier) {
+    if (!can_send(net_locked_mode())) {
         j->err = "refused: upload is disabled in this mode";
         return;
     }

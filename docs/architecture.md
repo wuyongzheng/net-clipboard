@@ -42,12 +42,24 @@ separate buffer bounded by the packed size limit and keeps the smaller
 representation. The parser reads stored entries directly from the
 decrypted bytes. Compressed entries use a decompression buffer.
 
+## Client modes
+
+Setup requires an explicit mode. Each process locks it before doing any
+network I/O. The shared `can_send()` check allows Copier and Both, while
+`can_fetch()` allows Paster and Both. An unset mode allows neither.
+All three configured modes can request clipboard info.
+
+The mode is local to the client. All clients using the same server and
+credentials share one clip. Each successful upload replaces it. Both mode
+can fetch its own upload and send files from the Windows staging folder.
+Transfers always require a user action.
+
 ## Clipboard info on both platforms
 
 `common/info.cpp` builds a bounded description of the final payload,
 after format selection. `common/blob.cpp` encrypts metadata and payload
 separately and binds them together in one PUT. Both clients fetch metadata
-through a dedicated GET in either role, with no full-fetch fallback.
+through a dedicated GET, with no full-fetch fallback.
 The Windows info job displays a read-only dialog on the UI thread. It
 never calls the clipboard or staging code. Linux adds script outputs in
 `linux/output.cpp`. The expiration header is a server hint, separate
@@ -82,7 +94,7 @@ A single tray program using Windows APIs and statically compiled Zstandard.
 
 | Module | Responsibility | Windows API |
 |---|---|---|
-| `main.cpp` | tray icon, menu, hotkey, notifications, status feedback and dialogs | Shell_NotifyIcon, RegisterHotKey, TaskDialogIndirect |
+| `main.cpp` | tray icon, menu, hotkeys, notifications, status feedback and dialogs | Shell_NotifyIcon, RegisterHotKey, TaskDialogIndirect |
 | `jobs.cpp` | send, fetch and info workers | OleInitialize, GetComputerNameW |
 | `settings.cpp` | settings dialog, key derivation on OK | dialog resource |
 | `config.cpp` | INI next to the exe; DPAPI-protected keys | GetPrivateProfileString |
@@ -94,18 +106,19 @@ A single tray program using Windows APIs and statically compiled Zstandard.
 | `image.cpp` | CF_DIB to PNG and PNG to CF_DIB | WIC |
 | `net.cpp` | HTTP GET/PUT, proxy options, HTTP logging, upload guard | WinINet |
 | `paste.cpp` | foreground tracking, simulated Ctrl+V | SetWinEventHook, SendInput |
-| `hotkey.cpp` | parses "Ctrl+Alt+Shift+V" | none |
+| `hotkey.cpp` | parses shortcuts and checks for conflicts | none |
 | `log.cpp` | rotating log file | none |
 
 ### Threads
 
-- **UI thread**: message loop, tray, dialogs, writing the clipboard on the
-  paster, and the paste state machine.
-- **Job thread**, one per operation, initialized with `OleInitialize` (for
-  virtual files and WIC). Copier: reads the clipboard and files, then packs,
-  encrypts and PUTs. Paster: GET, decryption, parsing and writing files to
-  the staging folder. It posts `WM_APP_DONE` with the `Job*` back to the UI
-  thread. Only one job runs at a time (`g_busy`).
+- The **UI thread** handles the message loop, tray, dialogs, clipboard
+  writes and the paste state machine.
+- Each operation runs on a **job thread** initialized with `OleInitialize`
+  for virtual files and WIC. Send reads the clipboard and files, packs and
+  encrypts them, then uploads the clip. Fetch downloads, decrypts and parses
+  it and writes files to the staging folder. The job thread posts
+  `WM_APP_DONE` with the `Job*` back to the UI thread. Only one job runs
+  at a time (`g_busy`), including in Both mode.
 
 ### Status feedback
 
@@ -125,7 +138,7 @@ There are no percentages for uploads: WinINet's single-call
 `HttpSendRequest` is kept because it handles the NTLM proxy handshake. Only
 downloads report bytes and a percentage when the total is known.
 
-### Send (copier)
+### Send (Copier or Both)
 
 1. Hotkey or menu, then `start_send()`, which checks the mode and starts the
    job. Everything else runs on the job thread.
@@ -148,7 +161,7 @@ downloads report bytes and a percentage when the total is known.
 The copier never sends Ctrl+C itself: by the time the user presses the hotkey,
 the source window may no longer be active, so copying stays a separate step.
 
-### Fetch and paste (paster)
+### Fetch and paste (Paster or Both)
 
 1. Hotkey: the target is the current foreground window. Menu: the target is the
    last external foreground window before the menu opened, tracked with
@@ -176,20 +189,22 @@ the source window may no longer be active, so copying stays a separate step.
 Defense in depth, because a mis-click on the corporate PC must not send data:
 
 1. Paster mode has no *Send* menu item, and its hotkey means fetch.
-2. `start_send()` returns unless the mode is Copier.
+2. `start_send()` checks both the configuration and the locked mode with
+   `can_send()`. The worker checks the lock again in `run_send()` before
+   reading the clipboard.
 3. `net_lock_mode()` is called once at startup and is write-once. Later calls
    cannot change it.
-4. `net_put_clip()` refuses unless the locked mode is Copier.
-5. `request()`, the single place that performs HTTP, refuses any verb other
-   than GET unless the locked mode is Copier.
+4. `net_put_clip()` refuses unless the locked mode is Copier or Both.
+5. `request()`, the single place that performs HTTP, refuses any request
+   body or non-GET verb unless the locked mode is Copier or Both.
 6. The settings dialog cannot change the mode after first setup. Only editing
    the INI and restarting can.
 
 Proxy settings do not affect the guard: it runs before any connection is
 made.
 
-`tests.exe` checks that a PUT fails in paster mode without touching the
-network.
+`tests.exe` locks the process to Paster, tries to change it to Copier and
+Both, and checks that a PUT still fails before any network access.
 
 ### Proxy
 
@@ -236,12 +251,14 @@ addresses or page names are in the code.
 
 | Key | Meaning |
 |---|---|
-| `mode` | `copier` or `paster`; set once, not editable in the dialog |
+| `mode` | `copier`, `paster` or `both`, locked after setup |
 | `server` | server URL |
 | `username` | as typed (trimmed) |
 | `key` | the derived secrets, see below |
-| `hotkey` | e.g. `Ctrl+Alt+Shift+V` |
-| `paste_after_fetch` | `1`/`0` (paster) |
+| `send_hotkey` | Defaults to `Ctrl+Alt+Shift+C` (Copier or Both) |
+| `fetch_hotkey` | Defaults to `Ctrl+Alt+Shift+V` (Paster or Both) |
+| `hotkey` | Legacy fallback for the active shortcut in Copier or Paster mode |
+| `paste_after_fetch` | `1`/`0` (Paster or Both) |
 | `proxy` | `system`, `manual` or `none` |
 | `proxy_address` | `host:port` for `manual` (kept when another mode is chosen) |
 | `proxy_windows_auth` | `1`/`0`: NTLM/Kerberos login to the proxy |

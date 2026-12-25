@@ -4,14 +4,6 @@
 
 static const wchar_t kSection[] = L"net-clipboard";
 
-const char* mode_name(Mode m) {
-    switch (m) {
-        case Mode::Copier: return "copier";
-        case Mode::Paster: return "paster";
-        default: return "unset";
-    }
-}
-
 const char* proxy_mode_name(ProxyMode m) {
     switch (m) {
         case ProxyMode::Manual: return "manual";
@@ -49,24 +41,25 @@ bool normalize_proxy_address(const std::wstring& in, std::wstring& out) {
 
 std::wstring config_path() { return exe_dir() + L"net-clipboard.ini"; }
 
-std::wstring default_hotkey(Mode m) { return m == Mode::Copier ? L"Ctrl+Alt+Shift+C" : L"Ctrl+Alt+Shift+V"; }
-
-static std::wstring get(const wchar_t* key) {
-    std::wstring buf(4096, L'\0');
-    DWORD n = GetPrivateProfileStringW(kSection, key, L"", buf.data(), (DWORD)buf.size(), config_path().c_str());
-    buf.resize(n);
-    return trim(buf);
-}
-
-void load_config(Config& c) {
+void load_config(Config& c, const std::wstring& path) {
+    auto get = [&](const wchar_t* key) {
+        std::wstring buf(4096, L'\0');
+        DWORD n = GetPrivateProfileStringW(kSection, key, L"", buf.data(), (DWORD)buf.size(), path.c_str());
+        buf.resize(n);
+        return trim(buf);
+    };
     c = Config{};
-    std::wstring mode = get(L"mode");
-    if (mode == L"copier") c.mode = Mode::Copier;
-    if (mode == L"paster") c.mode = Mode::Paster;
+    c.mode = parse_mode(to_utf8(get(L"mode")));
     c.server = get(L"server");
     c.username = get(L"username");
     c.key_blob = to_utf8(get(L"key"));
-    c.hotkey = get(L"hotkey");
+    auto send = get(L"send_hotkey");
+    auto fetch = get(L"fetch_hotkey");
+    // Legacy hotkey has a known direction only in a single-purpose mode.
+    if (send.empty() && c.mode == Mode::Copier) send = get(L"hotkey");
+    if (fetch.empty() && c.mode == Mode::Paster) fetch = get(L"hotkey");
+    if (!send.empty()) c.send_hotkey = send;
+    if (!fetch.empty()) c.fetch_hotkey = fetch;
     std::wstring paste = get(L"paste_after_fetch");
     c.paste_after_fetch = paste != L"0";
     std::wstring proxy = get(L"proxy");
@@ -78,8 +71,7 @@ void load_config(Config& c) {
         c.proxy.mode = ProxyMode::System;  // invalid manual address: fall back
 }
 
-bool save_config(const Config& c) {
-    std::wstring path = config_path();
+bool save_config(const Config& c, const std::wstring& path) {
     // The profile API writes UTF-16 only if the file already starts with a
     // UTF-16LE BOM; create it that way so non-ASCII usernames survive.
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -94,7 +86,8 @@ bool save_config(const Config& c) {
         return WritePrivateProfileStringW(kSection, key, v.c_str(), path.c_str()) != 0;
     };
     bool ok = put(L"mode", from_utf8(mode_name(c.mode))) && put(L"server", c.server) &&
-              put(L"username", c.username) && put(L"key", from_utf8(c.key_blob)) && put(L"hotkey", c.hotkey) &&
+              put(L"username", c.username) && put(L"key", from_utf8(c.key_blob)) &&
+              put(L"send_hotkey", c.send_hotkey) && put(L"fetch_hotkey", c.fetch_hotkey) &&
               put(L"paste_after_fetch", c.paste_after_fetch ? L"1" : L"0") &&
               put(L"proxy", from_utf8(proxy_mode_name(c.proxy.mode))) && put(L"proxy_address", c.proxy.address) &&
               put(L"proxy_windows_auth", c.proxy.windows_auth ? L"1" : L"0");

@@ -19,9 +19,10 @@ agent-private memory store.
 
 ## Project summary
 
-One-way clipboard transfer: copier (Internet PC) → server → paster (corporate
-PC behind an NTLM, TLS-inspecting HTTP proxy). Either end can also run
-the headless Linux CLI. See README.md (users),
+Encrypted clipboard transfer through one shared server clip. Windows and the
+headless Linux CLI each support Copier, Paster and Both. The original
+one-way deployment uses a Copier on an Internet PC and a Paster on a
+corporate PC behind an NTLM, TLS-inspecting HTTP proxy. See README.md (users),
 docs/windows.md, docs/linux.md, docs/security.md, docs/server.md and
 docs/troubleshooting.md (more user detail),
 docs/architecture.md, docs/protocol.md, docs/building.md (developers).
@@ -57,9 +58,9 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
 
 1. **A paster never uploads.** Keep every layer of the upload guard described in
    docs/architecture.md. In particular `request()` in `client/windows/net.cpp`
-   must refuse non-GET verbs unless the locked mode is Copier, and the mode
-   must stay write-once and not editable in the settings dialog after first
-   setup.
+   must refuse non-GET verbs or a request body unless the locked mode is
+   Copier or Both. Keep the mode write-once and locked in the settings dialog
+   after first setup.
 2. **Never log** clipboard content, passwords or keys (client or server).
    HTTP logging goes through `redact_headers()` and `body_summary()` in
    `net.cpp`: clip IDs are shortened, auth tokens redacted, and clip bodies
@@ -89,6 +90,14 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
 
 ## Decisions log
 
+- 2026-12-25: v0.5.0 requires an explicit Copier, Paster or Both choice.
+  Both permits manual transfers in either direction, including fetching your
+  own upload and re-sending staged files. One slot, latest upload wins.
+  No server or protocol changes. Windows registers separate send_hotkey and
+  fetch_hotkey shortcuts (Ctrl+Alt+Shift+C and Ctrl+Alt+Shift+V) and runs
+  one job at a time. Reserve Ctrl+V for paste in receive-capable modes.
+  Read legacy hotkey only for Copier or Paster.
+
 - 2026-12-25: Keep the shared transfer path small and procedural. Prefer
   readable code over removing every repetition. Both clients use
   common/transfer.cpp and a single clipboard format allow-list with stable
@@ -97,7 +106,7 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
 
 - 2026-12-25: v0.4.0 uses NCB2 with separately authenticated NCM1 and
   NCP5 sections, replaced together. Metadata is at most 384 plaintext
-  bytes including a 200-byte name budget. Info works in both roles and
+  bytes including a 200-byte name budget. Info works in all modes and
   never downloads the payload, stages files, changes the clipboard or
   refreshes LRU. Server -max-age defaults to 0, example 24h. Expiry is
   reported in Unix seconds. See docs/protocol.md.

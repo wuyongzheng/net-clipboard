@@ -81,9 +81,8 @@ void init_config() {
     struct stat st{};
     if (fstatat(dir.get(), "config.ini", &st, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT)
         throw runtime_error("configuration already exists or is inaccessible at " + config_dir());
-    std::string mode = prompt("Mode (paster/copier) [paster]: ");
-    if (mode.empty()) mode = "paster";
-    if (mode != "paster" && mode != "copier") throw runtime_error("invalid mode");
+    std::string mode = prompt("Mode (copier/paster/both): ");
+    if (parse_mode(mode) == Mode::Unset) throw runtime_error("choose copier, paster or both");
     std::string server = server_url(prompt("Server URL: "));
     std::string user = prompt("Username: ");
     if (user.empty() || user.find('\r') != user.npos) throw runtime_error("invalid username");
@@ -127,9 +126,8 @@ Config load_config() {
         auto name = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
         if (name == "mode") {
             if (conf.mode != Mode::Unset) throw runtime_error("duplicate mode in config.ini");
-            if (value == "paster") conf.mode = Mode::Paster;
-            else if (value == "copier") conf.mode = Mode::Copier;
-            else throw runtime_error("invalid mode in config.ini");
+            conf.mode = parse_mode(value);
+            if (conf.mode == Mode::Unset) throw runtime_error("invalid mode in config.ini");
         } else if (name == "server") {
             conf.server = server_url(value);
         } else if (name == "key") {

@@ -7,7 +7,13 @@
 #include "version.h"
 
 using Bytes = std::vector<uint8_t>;
-enum class Mode { Unset, Copier, Paster };
+enum class Mode { Unset, Copier, Paster, Both };
+
+// Client policy only. Never infer permission from the absence of a restriction.
+constexpr bool can_send(Mode mode) { return mode == Mode::Copier || mode == Mode::Both; }
+constexpr bool can_fetch(Mode mode) { return mode == Mode::Paster || mode == Mode::Both; }
+const char* mode_name(Mode mode);
+Mode parse_mode(const std::string& name);
 constexpr size_t kMaxPayloadRaw = 256u << 20;
 constexpr size_t kMaxInfo = 384;
 constexpr size_t kSectionOverhead = 12 + 16;  // AES-GCM nonce and tag

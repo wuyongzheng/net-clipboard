@@ -61,7 +61,10 @@ with ExitStack() as stack:
     log = stack.enter_context((build / "e2e-server.log").open("w"))
     start(stack, [build / "net-clipboard-server", "-http", addr, "-max-age", "24h"], addr, log)
     start(stack, [sys.executable, "-I", "client/tests/intercept_server.py", sys.argv[2]], intercept, log)
-    for role in ("copier", "paster"):
+    for choice in (b"\n", b"unknown\n"):
+        cli("unconfigured", "init", data=choice, error=b"choose copier, paster or both")
+        assert not (root / "unconfigured/net-clipboard/config.ini").exists()
+    for role in ("copier", "paster", "both"):
         settings = f"{role}\nhttp://{addr}\n测试用户\npässword\n".encode()
         cli(role, "init", data=settings)
         cfg = root / role / "net-clipboard/config.ini"
@@ -69,9 +72,12 @@ with ExitStack() as stack:
         assert stat.S_IMODE(cfg.parent.stat().st_mode) == 0o700
         assert "pässword" not in cfg.read_text()
         cli(role, "init", data=settings, error=b"already exists")
+    cfg = root / "paster/net-clipboard/config.ini"
     cfg.chmod(0o644)
     cli("paster", "ps", error=b"0600")
     cfg.chmod(0o600)
+    cli("copier", "ps", error=b"paste requires")
+    cli("copier", "pf", error=b"paste requires")
     cli("paster", "cf", "nonexistent", error=b"cannot upload")
     cli("paster", "copy-string", error=b"cannot upload")
     cli("paster", "ps", error=b"no clip", status=3)
@@ -83,6 +89,11 @@ with ExitStack() as stack:
         cli("paster", *args, error=b"Usage", status=2)
     cli("copier", "cs", "--", "-f")
     assert cli("paster", "ps") == b"-f"
+    assert cli("both", "ps") == b"-f"
+    raw = bytes(range(256))
+    cli("both", "cs", data=raw)
+    assert cli("both", "ps") == cli("paster", "ps") == raw
+    assert cli("both", "i", "-f", "revision") == cli("copier", "i", "-f", "revision")
     assert cli("paster", "i", "-f", "names") == b""
     # A disk-full write through shell redirection must fail even with buffered stdout.
     with open("/dev/full", "wb") as full:
@@ -124,6 +135,12 @@ with ExitStack() as stack:
     assert cli("paster", "ps", extra=dict(proxy, NO_PROXY="127.0.0.1")) == msg
     if wine:
         windows("--interop", "text", addr)
+        cli("both", "cs", data=msg)
+        revision = cli("both", "i", "-f", "revision")
+        windows("--interop", "both", addr)
+        assert cli("both", "i", "-f", "revision") != revision
+        assert cli("both", "i", "-f", "formats") == b"Plain text\n"
+        assert cli("both", "ps") == msg
 
     src = root / "资料"
     src.mkdir()
@@ -136,6 +153,12 @@ with ExitStack() as stack:
     (root / "empty").touch()
     (root / "CON").touch()
     cli("copier", "cf", "CON", error=b"reserved")
+    cli("both", "copy", "./资料/", "empty")
+    own = root / "own"
+    own.mkdir()
+    cli("both", "paste", own)
+    assert (own / "资料" / filename).read_bytes() == data
+    assert (own / "资料/空目录").is_dir()
     cli("copier", "copy", "./资料/", "empty")
     cli("paster", "ps", error=b"no plain text", status=4)
     meta = json.loads(cli("paster", "info", "--json"))
@@ -165,6 +188,13 @@ with ExitStack() as stack:
     assert (dest / "资料/空目录").is_dir() and not (dest / "资料/link").is_symlink()
     assert (dest / "empty").stat().st_size == 0
     if wine:
+        cli("both", "cf", src / filename)
+        revision = cli("both", "i", "-f", "revision")
+        windows("--interop", "both-file", addr)
+        assert cli("both", "i", "-f", "revision") != revision
+        cli("both", "pf", own)
+        assert (own / filename).read_bytes() == data
+
         windows("--interop", "send", addr)
         meta = json.loads(cli("paster", "info", "--json"))
         assert meta["has_string"] and meta["has_files"] and meta["names"] == ["资料"]

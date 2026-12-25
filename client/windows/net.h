@@ -17,7 +17,7 @@
 // reported as NetStatus::Intercepted.
 //
 // Upload guard: the process mode is locked once with net_lock_mode(). Every
-// request other than GET is refused unless the locked mode is Copier, so a
+// request other than GET is refused unless the locked mode is Copier or Both, so a
 // paster can never send clipboard data out, whatever the UI does.
 #pragma once
 
@@ -42,14 +42,14 @@ enum class NetStatus {
     Intercepted,  // the response did not come from the server; see *err
 };
 
-// PUT the blob. Refused unless the locked mode is Copier.
+// PUT the blob. Refused unless the locked mode is Copier or Both.
 NetStatus net_put_clip(const ProxyOptions& proxy, const std::wstring& url, const Bytes& blob, std::string* err);
 
 // Download progress: bytes received so far and the expected total (0 if
 // unknown). Called on the calling thread.
 using NetProgress = std::function<void(uint64_t done, uint64_t total)>;
 
-// GET the blob.
+// GET the blob in Paster or Both mode.
 NetStatus net_get_clip(const ProxyOptions& proxy, const std::wstring& url, Bytes& blob, std::string* err,
                        const NetProgress& progress = nullptr);
 

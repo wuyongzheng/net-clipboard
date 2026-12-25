@@ -1,7 +1,10 @@
 # Protocol
 
-Version 0.4 uses NCB2, NCM1 and NCP5. Upgrade both clients and the
-server together, then copy again. The credential derivation is unchanged.
+Versions 0.4 and 0.5 use NCB2, NCM1 and NCP5. Client modes never travel
+on the wire. Both mode uses the same ID for uploads, downloads and info.
+One successful upload replaces the shared clip for all clients. When
+upgrading from before 0.4, upgrade the clients and server together and
+copy again. The credential derivation is unchanged.
 
 ## Key derivation (client only)
 

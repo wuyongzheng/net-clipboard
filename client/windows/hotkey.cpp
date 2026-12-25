@@ -74,3 +74,17 @@ bool parse_hotkey(const std::wstring& s, UINT* mods, UINT* vk) {
     }
     return have_key && *mods != 0;
 }
+
+const wchar_t* hotkey_conflict(Mode mode, const std::wstring& send, const std::wstring& fetch) {
+    if (!can_fetch(mode)) return nullptr;
+    UINT sm, sk, fm, fk;
+    bool valid_fetch = parse_hotkey(fetch, &fm, &fk);
+    if (valid_fetch && fm == MOD_CONTROL && fk == 'V')
+        return L"Choose a different Fetch hotkey. Fetch and paste uses Ctrl+V.";
+    if (!can_send(mode) || !parse_hotkey(send, &sm, &sk)) return nullptr;
+    if (sm == MOD_CONTROL && sk == 'V')
+        return L"Choose a different Send hotkey. Fetch and paste uses Ctrl+V.";
+    if (valid_fetch && sm == fm && sk == fk)
+        return L"Send and Fetch must use different hotkeys.";
+    return nullptr;
+}

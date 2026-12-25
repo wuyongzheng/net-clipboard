@@ -1,4 +1,4 @@
-// net-clipboard: tray program that sends (copier) or fetches (paster) the
+// net-clipboard: tray program that sends and/or fetches the
 // clipboard through a net-clipboard server. See docs/architecture.md.
 #include <windows.h>
 #include <commctrl.h>
@@ -25,7 +25,8 @@ namespace {
 const UINT WM_APP_TRAY = WM_APP + 1;
 const UINT WM_APP_DONE = WM_APP + 2;
 const UINT WM_APP_STATUS = WM_APP + 3;
-const int kHotkeyId = 1;
+const int kSendHotkeyId = 1;
+const int kFetchHotkeyId = 2;
 const UINT kTrayId = 1;
 
 enum Cmd { IDM_SEND = 1000, IDM_FETCH_PASTE, IDM_FETCH, IDM_INFO, IDM_SETTINGS, IDM_LOG, IDM_EXIT };
@@ -38,7 +39,8 @@ Keys g_keys;
 bool g_keys_valid = false;
 bool g_busy = false;
 bool g_in_settings = false;
-bool g_hotkey_registered = false;
+bool g_send_registered = false;
+bool g_fetch_registered = false;
 
 // Status text of the running job, set by the job thread and shown in the
 // tray tooltip by the UI thread.
@@ -49,7 +51,13 @@ volatile LONG g_status_posted = 0;
 // ---- tray ----------------------------------------------------------------
 
 HICON mode_icon(int size, bool busy = false) {
-    int id = g_cfg.mode == Mode::Paster ? (busy ? IDI_PASTER_BUSY : IDI_PASTER) : (busy ? IDI_COPIER_BUSY : IDI_COPIER);
+    int id;
+    switch (g_cfg.mode) {
+        case Mode::Copier: id = busy ? IDI_COPIER_BUSY : IDI_COPIER; break;
+        case Mode::Paster: id = busy ? IDI_PASTER_BUSY : IDI_PASTER; break;
+        case Mode::Both: id = busy ? IDI_BOTH_BUSY : IDI_BOTH; break;
+        default: return nullptr;
+    }
     return (HICON)LoadImageW(g_inst, MAKEINTRESOURCEW(id), IMAGE_ICON, size, size, LR_DEFAULTCOLOR | LR_SHARED);
 }
 
@@ -107,24 +115,40 @@ void notify(bool error, const std::string& title, const std::string& text, bool 
 
 // ---- hotkey ----------------------------------------------------------------
 
-void register_hotkey() {
-    if (g_hotkey_registered) UnregisterHotKey(g_hwnd, kHotkeyId);
-    g_hotkey_registered = false;
-    std::wstring hk = g_cfg.hotkey.empty() ? default_hotkey(g_cfg.mode) : g_cfg.hotkey;
+bool register_hotkey(int id, const std::wstring& hk) {
     UINT mods, vk;
     if (!parse_hotkey(hk, &mods, &vk)) {
         log_error("invalid hotkey \"%s\"", to_utf8(hk).c_str());
         notify(true, "Invalid hotkey", to_utf8(hk));
-        return;
+        return false;
     }
-    if (!RegisterHotKey(g_hwnd, kHotkeyId, mods | MOD_NOREPEAT, vk)) {
+    if (!RegisterHotKey(g_hwnd, id, mods | MOD_NOREPEAT, vk)) {
         log_error("cannot register hotkey %s: %s", to_utf8(hk).c_str(), win_error_message(GetLastError()).c_str());
         notify(true, "Hotkey unavailable", to_utf8(hk) + " is used by another program. Use the tray menu or "
                                                          "choose another hotkey in Settings.");
+        return false;
+    }
+    log_info("registered hotkey %s", to_utf8(hk).c_str());
+    return true;
+}
+
+void unregister_hotkeys() {
+    if (g_send_registered) UnregisterHotKey(g_hwnd, kSendHotkeyId);
+    if (g_fetch_registered) UnregisterHotKey(g_hwnd, kFetchHotkeyId);
+    g_send_registered = g_fetch_registered = false;
+}
+
+void register_hotkeys() {
+    unregister_hotkeys();  // Release both first so the user can swap them.
+    // Also protect against conflicting values entered directly in the INI.
+    if (auto conflict = hotkey_conflict(g_cfg.mode, g_cfg.send_hotkey, g_cfg.fetch_hotkey)) {
+        notify(true, "Hotkey conflict", to_utf8(conflict));
         return;
     }
-    g_hotkey_registered = true;
-    log_info("registered hotkey %s", to_utf8(hk).c_str());
+    if (can_send(g_cfg.mode))
+        g_send_registered = register_hotkey(kSendHotkeyId, g_cfg.send_hotkey);
+    if (can_fetch(g_cfg.mode))
+        g_fetch_registered = register_hotkey(kFetchHotkeyId, g_cfg.fetch_hotkey);
 }
 
 // ---- background jobs ---------------------------------------------------------
@@ -195,7 +219,7 @@ bool ready_for_job() {
 
 void start_send() {
     // Paster: there is no upload path. net_put_clip() also refuses.
-    if (g_cfg.mode != Mode::Copier || net_locked_mode() != Mode::Copier) {
+    if (!can_send(g_cfg.mode) || !can_send(net_locked_mode())) {
         log_error("send requested in %s mode; ignored", mode_name(g_cfg.mode));
         return;
     }
@@ -205,7 +229,7 @@ void start_send() {
 }
 
 void start_fetch(bool paste, HWND target) {
-    if (g_cfg.mode != Mode::Paster) return;
+    if (!can_fetch(g_cfg.mode) || !can_fetch(net_locked_mode())) return;
     if (!ready_for_job()) return;
     log_info("fetching%s", paste ? (target ? " (paste afterwards)" : " (no window to paste into)") : "");
     start_job(Action::Fetch, paste, target);
@@ -346,7 +370,7 @@ void open_settings() {
     g_in_settings = true;
     if (run_settings_dialog(nullptr, g_cfg, g_keys, g_keys_valid)) {
         g_keys_valid = true;
-        register_hotkey();
+        register_hotkeys();
         net_log_proxy_settings(g_cfg.proxy);
     }
     g_in_settings = false;
@@ -355,13 +379,13 @@ void open_settings() {
 void show_menu() {
     HWND target = paste_target_before_menu();
     HMENU m = CreatePopupMenu();
-    if (g_cfg.mode == Mode::Copier) {
-        AppendMenuW(m, MF_STRING, IDM_SEND, L"&Send clipboard");
-        SetMenuDefaultItem(m, IDM_SEND, FALSE);
-    } else {
+    if (can_send(g_cfg.mode)) AppendMenuW(m, MF_STRING, IDM_SEND, L"&Send clipboard");
+    if (can_fetch(g_cfg.mode)) {
         AppendMenuW(m, MF_STRING | (target ? 0 : MF_GRAYED), IDM_FETCH_PASTE, L"Fetch and &paste");
         AppendMenuW(m, MF_STRING, IDM_FETCH, L"&Fetch to clipboard");
         SetMenuDefaultItem(m, target ? IDM_FETCH_PASTE : IDM_FETCH, FALSE);
+    } else if (can_send(g_cfg.mode)) {
+        SetMenuDefaultItem(m, IDM_SEND, FALSE);
     }
     AppendMenuW(m, MF_STRING, IDM_INFO, L"Clipboard &info...");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -386,13 +410,6 @@ void show_menu() {
     }
 }
 
-void on_hotkey() {
-    if (g_cfg.mode == Mode::Copier)
-        start_send();
-    else if (g_cfg.mode == Mode::Paster)
-        start_fetch(g_cfg.paste_after_fetch, g_cfg.paste_after_fetch ? paste_target_now() : nullptr);
-}
-
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_APP_TRAY:
@@ -408,7 +425,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (g_busy) tray_update(true, current_status());
             return 0;
         case WM_HOTKEY:
-            if (wp == kHotkeyId) on_hotkey();
+            if (wp == kSendHotkeyId && g_send_registered) start_send();
+            if (wp == kFetchHotkeyId && g_fetch_registered)
+                start_fetch(g_cfg.paste_after_fetch, g_cfg.paste_after_fetch ? paste_target_now() : nullptr);
             return 0;
         case WM_TIMER:
             if (wp == kPasteTimerId) paste_on_timer();
@@ -416,12 +435,13 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_ENDSESSION:
             // Shutdown or logoff: remove fetched files now rather than at the
             // next start. Startup cleanup still covers crashes and power loss.
-            if (wp && g_cfg.mode == Mode::Paster) {
+            if (wp && can_fetch(g_cfg.mode)) {
                 log_info("session ending; removing fetched files");
                 clean_staging(staging_root());
             }
             return 0;
         case WM_DESTROY:
+            unregister_hotkeys();
             paste_shutdown();
             tray_remove();
             PostQuitMessage(0);
@@ -485,8 +505,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     }
     g_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     tray_add();
-    register_hotkey();
-    if (g_cfg.mode == Mode::Paster) {
+    register_hotkeys();
+    if (can_fetch(g_cfg.mode)) {
         paste_init(g_hwnd);
         clean_staging(staging_root());  // files of fetches from earlier runs
     }

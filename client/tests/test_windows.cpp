@@ -515,7 +515,46 @@ static void test_clipboard_round_trip() {
     DestroyWindow(hwnd);
 }
 
+static void test_mode_config() {
+    // Use a fresh temporary INI, never the real configuration next to the exe.
+    wchar_t path[MAX_PATH];
+    if (!GetTempFileNameW(temp_dir(L"").c_str(), L"nct", 0, path)) {
+        CHECK(false);
+        return;
+    }
+    Config cfg;
+    load_config(cfg, path);
+    CHECK(cfg.mode == Mode::Unset);
+    const wchar_t* section = L"net-clipboard";
+    CHECK(WritePrivateProfileStringW(section, L"hotkey", L"Ctrl+F7", path));
+    CHECK(WritePrivateProfileStringW(section, L"mode", L"copier", path));
+    load_config(cfg, path);
+    CHECK(cfg.mode == Mode::Copier && cfg.send_hotkey == L"Ctrl+F7" && cfg.fetch_hotkey == kDefaultFetchHotkey);
+    CHECK(WritePrivateProfileStringW(section, L"mode", L"paster", path));
+    load_config(cfg, path);
+    CHECK(cfg.mode == Mode::Paster && cfg.send_hotkey == kDefaultSendHotkey && cfg.fetch_hotkey == L"Ctrl+F7");
+    CHECK(WritePrivateProfileStringW(section, L"mode", L"both", path));
+    load_config(cfg, path);
+    CHECK(cfg.mode == Mode::Both && cfg.send_hotkey == kDefaultSendHotkey && cfg.fetch_hotkey == kDefaultFetchHotkey);
+    cfg.send_hotkey = L"Alt+F8";
+    cfg.fetch_hotkey = L"Alt+F9";
+    CHECK(save_config(cfg, path));
+    load_config(cfg, path);
+    CHECK(cfg.mode == Mode::Both && cfg.send_hotkey == L"Alt+F8" && cfg.fetch_hotkey == L"Alt+F9");
+    CHECK(WritePrivateProfileStringW(section, L"mode", L"copier", path));
+    load_config(cfg, path);
+    CHECK(cfg.send_hotkey == L"Alt+F8");  // Explicit setting wins over legacy hotkey.
+    CHECK(DeleteFileW(path));
+}
+
 static void test_hotkey() {
+    CHECK(!hotkey_conflict(Mode::Both, kDefaultSendHotkey, kDefaultFetchHotkey));
+    CHECK(hotkey_conflict(Mode::Both, L"Ctrl+Alt+C", L" alt + Control + c "));
+    CHECK(hotkey_conflict(Mode::Both, L"Control+V", L"Alt+F8"));
+    CHECK(hotkey_conflict(Mode::Both, L"Alt+F8", L"Ctrl+V"));
+    CHECK(hotkey_conflict(Mode::Paster, L"", L"Control+V"));
+    CHECK(!hotkey_conflict(Mode::Paster, L"Ctrl+V", L"Ctrl+F8"));
+    CHECK(!hotkey_conflict(Mode::Copier, L"Ctrl+F8", L"Ctrl+F8"));
     UINT m, vk;
     CHECK(parse_hotkey(L"Ctrl+Alt+Shift+V", &m, &vk) && m == (MOD_CONTROL | MOD_ALT | MOD_SHIFT) && vk == 'V');
     CHECK(parse_hotkey(L" win + f12 ", &m, &vk) && m == MOD_WIN && vk == VK_F12);
@@ -580,6 +619,7 @@ static void test_upload_guard() {
     // In paster mode no upload may leave the process, whatever the URL.
     net_lock_mode(Mode::Paster);
     net_lock_mode(Mode::Copier);  // must be ignored
+    net_lock_mode(Mode::Both);    // must also be ignored
     CHECK(net_locked_mode() == Mode::Paster);
     Job job{};
     job.action = Action::Send;
@@ -675,7 +715,7 @@ static void e2e_intercepted(const std::wstring& intercept_addr) {
 }
 
 static void e2e(const std::wstring& addr) {
-    net_lock_mode(Mode::Copier);
+    net_lock_mode(Mode::Both);
     ProxyOptions direct;
     direct.mode = ProxyMode::None;
     e2e_round_trip(direct, L"http://" + addr);
@@ -694,7 +734,8 @@ static void e2e(const std::wstring& addr) {
 // Paired with e2e.py. Use actual Win32 wide filenames in both directions.
 static void interop(const std::wstring& op, const std::wstring& addr) {
     bool send = op == L"send";
-    net_lock_mode(send ? Mode::Copier : Mode::Paster);
+    bool both = op == L"both" || op == L"both-file";
+    net_lock_mode(both ? Mode::Both : send ? Mode::Copier : Mode::Paster);
     ProxyOptions direct;
     direct.mode = ProxyMode::None;
     std::string err;
@@ -706,6 +747,8 @@ static void interop(const std::wstring& op, const std::wstring& addr) {
     std::wstring root = temp_dir(L"nc-test-interop\\");
     clean_staging(root);
     if (send) {
+        CHECK(net_get_clip(direct, url, blob, &err) == NetStatus::Failed);
+        CHECK(err.find("refused") != std::string::npos);
         CreateDirectoryW(root.c_str(), nullptr);
         std::wstring dir = root + L"资料";
         CHECK(CreateDirectoryW(dir.c_str(), nullptr));
@@ -724,16 +767,33 @@ static void interop(const std::wstring& op, const std::wstring& addr) {
         CHECK(info.expires > 0);
         if (op == L"binary") {
             CHECK(info.has_string() && !prepare_clipboard(p, &err));
-        } else if (op == L"text") {
+        } else if (op == L"text" || op == L"both") {
             CHECK(info.has_string() && prepare_clipboard(p, &err));
             auto entry = find_entry(p, kTextFormat);
             const wchar_t msg[] = L"你好\n📊";
             CHECK(entry && entry->data.size() == sizeof msg && !memcmp(entry->data.data(), msg, sizeof msg));
+            if (op == L"both") {
+                // Send back the Windows text, then read our own upload in the same process.
+                CHECK(encode_clip(keys, p, blob, &err));
+                CHECK(net_put_clip(direct, url, blob, &err) == NetStatus::Ok);
+                Bytes got;
+                CHECK(net_get_clip(direct, url, got, &err) == NetStatus::Ok && got == blob);
+            }
         } else {
             std::vector<std::wstring> top;
             CHECK(stage_files(p, root, &top, nullptr, &err));
-            Bytes got;
-            CHECK(!top.empty() && read_test_file(top[0] + L"\\中文演示📊.pptx", got) && got == data);
+            if (op == L"both-file") {
+                // Sending a staged file must leave the file available until the next fetch.
+                Payload resend;
+                CHECK(top.size() == 1 && add_paths(top, resend, nullptr, &err));
+                CHECK(encode_clip(keys, resend, blob, &err));
+                CHECK(net_put_clip(direct, url, blob, &err) == NetStatus::Ok);
+                Bytes got;
+                CHECK(!top.empty() && read_test_file(top[0], got) && got == data);
+            } else {
+                Bytes got;
+                CHECK(!top.empty() && read_test_file(top[0] + L"\\中文演示📊.pptx", got) && got == data);
+            }
         }
     }
     clean_staging(root);
@@ -763,6 +823,7 @@ int wmain(int argc, wchar_t** argv) {
         test_valid_path();
         test_files_round_trip();
         test_virtual_files();
+        test_mode_config();
         test_hotkey();
         test_url();
         test_dpapi();

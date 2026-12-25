@@ -5,9 +5,9 @@
 Use `net-clipboard info` on Linux or **Clipboard info** in the Windows tray
 menu. This checks the server response and authenticates the metadata without
 downloading the payload. A missing clip may have expired, been evicted or
-been lost on restart. Check credentials and copy again. Upgrade the server
-and both clients together for 0.4.0. When a reverse proxy is involved,
-check that the `/info` suffix and custom headers pass through.
+been lost on restart. Check credentials and copy again. Versions 0.4 and
+0.5 interoperate. Upgrade older clients and servers together. When a reverse
+proxy is involved, check that the `/info` suffix and custom headers pass through.
 
 ## "Cannot reach the net-clipboard server" dialog
 
@@ -57,6 +57,7 @@ contains clipboard content, passwords or keys. It is rotated at 1 MB
 | HttpSendRequest: error 12030 or 12031 (connection aborted or reset) while sending | Often a size limit on uploads in a proxy in between. |
 | cannot decrypt clip | The data was corrupted, or it was sent by a different program version. |
 | the network or proxy answered instead of the net-clipboard server | See [the dialog above](#cannot-reach-the-net-clipboard-server-dialog). If confirming in the browser does not help, the proxy may block the server; the log shows its response. |
-| Hotkey unavailable | Another program uses the hotkey. Choose another one in Settings. |
+| Hotkey unavailable | Another program uses the hotkey. Choose another one in Settings. The other shortcut in Both mode still works. |
+| Hotkey conflict | Open Settings and choose distinct shortcuts. In Paster and Both modes, leave Ctrl+V free for pasting. |
 | Office content pastes as plain text or picture only | The copier's log lists every clipboard format it saw (`clipboard formats: …`) and what it read. Please report it with that line; the list of transferred formats may need an addition. |
 | dropped "…" to stay within 32.0 MB (copier log) | The copy was too large; less important duplicate formats were left out. |

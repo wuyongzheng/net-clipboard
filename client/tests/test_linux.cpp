@@ -32,15 +32,17 @@ int main() {
         assert(!decrypt_blob(k, blob, plain, &err) && plain.empty());
     }
     net_lock_mode(Mode::Paster);
-    try {
-        net_lock_mode(Mode::Copier);
-        assert(false);
-    } catch (const std::runtime_error&) {}
-    try {
-        net_put_clip({Mode::Copier, "", k}, blob, {});
-        assert(false);
-    } catch (const std::runtime_error& e) {
-        assert(std::string(e.what()) == "upload disabled");
+    for (Mode mode : {Mode::Copier, Mode::Both}) {
+        try {
+            net_lock_mode(mode);
+            assert(false);
+        } catch (const std::runtime_error&) {}
+        try {
+            net_put_clip({mode, "", k}, blob, {});
+            assert(false);
+        } catch (const std::runtime_error& e) {
+            assert(std::string(e.what()) == "upload disabled");
+        }
     }
     std::cout << "Linux and common tests passed\n";
 }

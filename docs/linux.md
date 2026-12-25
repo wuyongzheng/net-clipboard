@@ -13,16 +13,22 @@ The CLI uses system libcurl, libcrypto, libzstd and the C++ runtime. If the
 prebuilt binary is incompatible with your system, [build with
 `make cli`](building.md#linux-cli). No desktop session is needed.
 
-Run `init` once on each Linux machine. Choose **paster** (default) or
-**copier** and enter the server URL, username and password. Use matching
-credentials at both ends. The role is fixed at setup. There is no command-line
-override and a paster can only GET from the server.
+Run `net-clipboard init` once on each machine. Enter a mode explicitly,
+then provide the same server URL, username and password on each machine.
+
+- `copier` enables the copy commands.
+- `paster` enables the paste commands and can only issue GET requests.
+- `both` enables all copy and paste commands.
+
+Every mode supports `info`. Each process locks the configured mode before
+dispatch. There is no command-line override. To switch an existing client,
+edit `mode=` in the configuration file. The next invocation reads the change.
 
 ## Commands
 
 | Command | Aliases | Purpose |
 |---|---|---|
-| `info` | `i` | Check the current server clip from either end |
+| `info` | `i` | Check the current server clip in any mode |
 | `copy-file PATH...` | `copy`, `cf` | Send files or recursive directory trees |
 | `paste-file [DIR]` | `paste`, `pf` | Extract into an existing directory, defaulting to the current directory |
 | `copy-string [STRING]` | `cs` | Send the literal argument or read bytes from stdin |
@@ -30,7 +36,8 @@ override and a paster can only GET from the server.
 
 Use `--` before arguments beginning with a dash. Choose the type explicitly.
 If a Windows clip includes files and plain text, you can retrieve them
-independently. No operation consumes the clip.
+independently. No operation consumes the clip. In `both` mode, a paste
+reads the latest upload, even if you sent it from the same machine.
 
 ## Clipboard info
 
@@ -80,11 +87,11 @@ check and paste. Expiration is informational and eviction can happen sooner.
 ## Files
 
 ```sh
-# Copier
+# Copier or Both
 net-clipboard copy ./the-file.pptx
 net-clipboard cf ./资料/ report.pdf
 
-# Paster
+# Paster or Both
 net-clipboard paste
 net-clipboard pf ~/Downloads/
 net-clipboard pf -f ~/Downloads/
@@ -107,11 +114,11 @@ ones, by removing and recreating the destination entry.
 ## Strings and pipelines
 
 ```sh
-# Copier
+# Copier or Both
 net-clipboard cs '你好'
 net-clipboard cs < archive.tar.gz
 
-# Paster
+# Paster or Both
 net-clipboard ps > archive.tar.gz
 ```
 
