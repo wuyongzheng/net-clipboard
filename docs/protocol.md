@@ -1,6 +1,6 @@
 # Protocol
 
-Versions 0.4 and 0.5 use NCB2, NCM1 and NCP5. Client modes never travel
+Versions 0.4 through 0.6 use NCB2, NCM1 and NCP5. Client modes never travel
 on the wire. Both mode uses the same ID for uploads, downloads and info.
 One successful upload replaces the shared clip for all clients. When
 upgrading from before 0.4, upgrade the clients and server together and

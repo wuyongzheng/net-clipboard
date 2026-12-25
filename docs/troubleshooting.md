@@ -5,8 +5,8 @@
 Use `net-clipboard info` on Linux or **Clipboard info** in the Windows tray
 menu. This checks the server response and authenticates the metadata without
 downloading the payload. A missing clip may have expired, been evicted or
-been lost on restart. Check credentials and copy again. Versions 0.4 and
-0.5 interoperate. Upgrade older clients and servers together. When a reverse
+been lost on restart. Check credentials and copy again. Versions 0.4 through
+0.6 interoperate. Upgrade older clients and servers together. When a reverse
 proxy is involved, check that the `/info` suffix and custom headers pass through.
 
 ## "Cannot reach the net-clipboard server" dialog
