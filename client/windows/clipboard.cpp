@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "formats.h"
+#include "text.h"
 #include "image.h"
 #include "log.h"
 
@@ -258,5 +259,20 @@ bool write_clipboard(HWND owner, const Payload& p, const std::vector<std::wstrin
         return false;
     }
     log_info("clipboard set: %d format(s)", set);
+    return true;
+}
+
+bool prepare_clipboard(Payload& p, std::string* err) {
+    for (auto& e : p.entries) {
+        if (e.kind != EntryKind::ByteString) continue;
+        Bytes text;
+        if (!encode_text(std::string(e.data.begin(), e.data.end()), text)) {
+            if (err) *err = "Cannot paste binary data as Windows text. Send it as a file instead.";
+            return false;
+        }
+        e.kind = EntryKind::ClipboardFormat;
+        e.name = kTextFormat;
+        e.data = std::move(text);
+    }
     return true;
 }

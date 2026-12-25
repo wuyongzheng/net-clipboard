@@ -19,3 +19,6 @@
 #define IDC_PROXY_NONE 212
 #define IDC_PROXY_ADDR 213
 #define IDC_PROXY_AUTH 214
+
+#define IDD_INFO 300
+#define IDC_INFO_TEXT 301

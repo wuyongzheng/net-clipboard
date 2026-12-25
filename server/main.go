@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 // parseSize parses a byte count with an optional K, M or G suffix (powers
 // of 1024), e.g. "512M".
@@ -55,6 +55,7 @@ func main() {
 	maxClipS := flag.String("max-clip", "32M", "maximum size of one clip (K/M/G suffix allowed)")
 	maxTotalS := flag.String("max-total", "512M", "maximum total size of all clips; least recently used clips are evicted")
 	maxEntries := flag.Int("max-entries", 10000, "maximum number of clips; least recently used clips are evicted")
+	maxAge := flag.Duration("max-age", 0, "expire clips after upload (e.g. 24h, 0 disables expiration)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [options]\n\nAt least one of -http and -https is required.\n\nOptions:\n", os.Args[0])
@@ -97,10 +98,20 @@ func main() {
 		fail("-max-entries must be at least 1")
 	}
 
-	store := NewStore(maxClip, maxTotal, *maxEntries)
+	if *maxAge < 0 {
+		fail("-max-age must be nonnegative")
+	}
+	store := NewStore(maxClip, maxTotal, *maxEntries, *maxAge)
+	if *maxAge > 0 {
+		go func() {
+			for range time.Tick(time.Minute) {
+				store.Expire()
+			}
+		}()
+	}
 	handler := logRequests(NewHandler(store))
-	log.Printf("net-clipboard-server %s: max-clip=%d max-total=%d max-entries=%d",
-		version, maxClip, maxTotal, *maxEntries)
+	log.Printf("net-clipboard-server %s: max-clip=%d max-total=%d max-entries=%d max-age=%s",
+		version, maxClip, maxTotal, *maxEntries, *maxAge)
 
 	errc := make(chan error, 2)
 	if *httpAddr != "" {

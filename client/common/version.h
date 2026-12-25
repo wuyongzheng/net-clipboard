@@ -3,6 +3,6 @@
 #pragma once
 
 #define NC_VERSION_MAJOR 0
-#define NC_VERSION_MINOR 3
+#define NC_VERSION_MINOR 4
 #define NC_VERSION_PATCH 0
-#define NC_VERSION "0.3.0"
+#define NC_VERSION "0.4.0"

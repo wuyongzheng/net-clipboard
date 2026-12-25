@@ -1,8 +1,7 @@
 # Protocol
 
-Both clients must use the same payload version. NCP4 replaces NCP3. Older
-clips need to be copied again. The server sees only encrypted blobs and
-requires no changes for this upgrade.
+Version 0.4 uses NCB2, NCM1 and NCP5. Upgrade both clients and the
+server together, then copy again. The credential derivation is unchanged.
 
 ## Key derivation (client only)
 
@@ -24,9 +23,16 @@ implement the same primitives.
 | Request | Response |
 |---|---|
 | `GET /` | `200`, a small HTML page "net-clipboard server is reachable" (for browsers: connectivity checks and proxy confirmations) |
-| `PUT /v1/clip/{id}` with the blob as body | `204`; `400` bad ID or empty body; `413` larger than `-max-clip` (the server reads and discards up to 1 GB of an oversized body first, so the client receives the 413 instead of a connection reset) |
+| `PUT /v1/clip/{id}` with the blob as body | `204`; `400` bad ID or invalid NCB2 framing; `413` larger than `-max-clip` (the server reads and discards up to 1 GB of an oversized body first, so the client receives the 413 instead of a connection reset) |
 | `GET /v1/clip/{id}` | `200` with the blob (`Cache-Control: no-store`); `404` if none |
+| `GET /v1/clip/{id}/info` | `200` with just the encrypted metadata section, `404` if none |
 | other methods on `/v1/clip/{id}` | `405` |
+
+Both successful GETs set `Cache-Control: no-store`. With expiration enabled
+they include `X-Net-Clipboard-Expires` in decimal Unix seconds. This header
+is advisory and outside the authenticated blob. At or after the deadline
+both GETs return 404. Only a full download refreshes LRU recency. Neither
+request changes the deadline.
 
 Every response of the server, errors included, carries the header
 `X-Net-Clipboard: 1`. The server never redirects. The client turns off
@@ -44,16 +50,64 @@ replace the clip, and the ID is as hard to guess as the password.
 
 ## Blob (what the server stores)
 
+Each PUT replaces both sections in one operation. The server validates only
+the framing. All multibyte integers are little-endian.
+
 ```
-offset  size  field
-0       4     magic "NCB1"
-4       12    random nonce
-16      n     AES-256-GCM ciphertext of the payload
-16+n    16    GCM tag
+offset   size  field
+0        4     magic "NCB2"
+4        4     u32 encrypted metadata length M
+8        M     encrypted NCM1 metadata
+8+M      rest  encrypted NCP5 payload
 ```
 
-Additional authenticated data: `"NCB1" || id` (binary, 36 bytes). A blob
-therefore only decrypts under the ID it was uploaded to.
+Each section consists of a fresh 12-byte random nonce, AES-256-GCM ciphertext
+and a 16-byte tag. The server requires both sections to exceed 28 bytes
+and caps M at 512 bytes. Clients currently generate and accept at most 412.
+The info response is exactly the M bytes starting at offset 8, without a
+header or payload. A full GET returns the original blob.
+
+Both sections use the derived encryption key. Additional authenticated data
+uses the binary 32-byte ID and literal ASCII prefixes:
+
+- Metadata uses `"NCB2M" || id`.
+- Payload uses `"NCB2P" || id || encrypted_metadata`, including the metadata
+  nonce and tag. This binds each payload to its exact metadata.
+
+Clients authenticate and parse the metadata on a full download, check
+the packed size and authenticate the payload before unpacking.
+
+## Metadata
+
+NCM1 is uncompressed, at most 384 plaintext bytes. Its short strings are
+a u8 byte length and strict UTF-8 bytes. It contains no clipboard text
+or file contents.
+
+```
+4      magic "NCM1"
+16     random revision, new on every upload
+u64    creation time, Unix milliseconds
+u32    sum of entry data lengths after any format drops
+u32    size of packed NCP5 bytes
+u32    regular file count
+u32    directory count
+u8     flags (bit 0 = names omitted, other bits zero)
+short  copier hostname, at most 64 bytes, ASCII controls replaced by '?'
+u8     format count
+       per format: u8 ID, u32 entry data size
+u8     top-level name count
+       per name: u8 directory flag (0 or 1), short name
+```
+
+Stable format IDs in order from 1 through 10 are plain text, PowerPoint
+slides, Office shapes, Excel Biff12, rich text, HTML, PNG, XML Spreadsheet,
+enhanced metafile and byte string. Each appears at most once.
+
+The encoded name list has a 200-byte budget including the type and length
+of each name, excluding the count. Take distinct top-level components in
+entry order, skipping those that do not fit. Mark an implied parent as a
+directory. File and directory totals count actual entries at every depth.
+A revision identifies an upload and is unrelated to the persistent clip ID.
 
 ## Payload (plaintext inside the blob)
 
@@ -64,7 +118,7 @@ or code point above U+10FFFF is valid. Reject oversized strings, never
 truncate them or substitute replacement characters.
 
 ```
-4     magic "NCP4"
+4     magic "NCP5"
 u8    compression   0 = stored, 1 = Zstandard
 u32   body size before compression (at most 256 MB)
 then the body, compressed or not:
@@ -72,13 +126,13 @@ then the body, compressed or not:
   str   copier host name
   u32   entry count
   then per entry:
-    u8    kind      1 = clipboard format, 2 = file, 3 = folder
+    u8    kind      1 = clipboard format, 2 = file, 3 = folder, 4 = byte string
                     (unknown kinds are skipped by the reader)
-    str   name      clipboard format name, or the relative path of the file/folder
+    str   name      format name, relative path or empty for byte strings
     u64   mtime     files: last write time as a FILETIME value (0 = unknown)
     u32   attrs     files: 1 (FILE_ATTRIBUTE_READONLY) or 0
     u32   length
-    bytes data      file contents; empty for folders
+    bytes data      entry data, empty for folders
 ```
 
 The copier compresses the body and keeps the result only if it is smaller.
@@ -86,7 +140,8 @@ Method 1 stores a single Zstandard frame (level 3, no external dictionary).
 Both clients check the raw size before decompression and require exactly
 the declared output size. No trailing bytes are allowed.
 
-If the packed payload would exceed 32 MB (the server's default `-max-clip`),
+Clients reserve 448 bytes of the 32 MiB limit for framing, metadata and
+authentication overhead. If the packed payload exceeds the remainder,
 the Windows copier drops clipboard formats with the lowest priority first, and logs
 what it dropped. Files and folders are never dropped: if they do not fit, the
 send fails and the error states the size after compression and the limit.
@@ -114,11 +169,14 @@ preference. Only these formats are transferred (`client/windows/formats.cpp`):
 | `XML Spreadsheet` | 40 | Excel cells as XML, the fallback between Excel versions |
 | `CF_ENHMETAFILE` | 30 | enhanced metafile (vector picture), as `GetEnhMetaFileBits()` bytes |
 
-Linux `cs` writes one CF_UNICODETEXT entry. It accepts UTF-8 without embedded
-NUL, converts lone LF to CRLF and appends one UTF-16LE NUL. Linux `ps`
-reads only this format, checks surrogate pairs and the terminating NUL,
-converts CRLF to LF and leaves lone CR intact. Neither command handles files.
-The file commands ignore all clipboard format entries.
+Linux `cs` writes exactly one kind-4 entry with empty name, zero metadata
+and arbitrary bytes, possibly empty. This entry is always the sole entry.
+Linux `ps` returns those bytes verbatim. For Windows clips it reads only
+CF_UNICODETEXT, validates surrogate pairs and the final NUL, removes that
+terminator and emits UTF-8. Files are retrieved separately. Windows converts
+a byte string to CF_UNICODETEXT only for valid UTF-8 without embedded NULs,
+adding a UTF-16LE terminator. Otherwise the operation fails before staging
+files or touching the clipboard. Neither platform changes line endings.
 
 The Windows paster puts every entry on the clipboard as plain data (an EMF is
 recreated with `SetEnhMetaFileBits()`). For `PNG` it sets both `PNG` and a

@@ -59,3 +59,7 @@ void net_log_proxy_settings(const ProxyOptions& proxy);
 // Exposed for tests: shortens clip IDs (64 hex chars) and redacts
 // authentication tokens in raw HTTP headers.
 std::string redact_headers(const std::string& raw);
+
+struct ClipInfo;
+NetStatus net_get_info(const ProxyOptions& proxy, const std::wstring& url, const Keys& keys,
+                       ClipInfo& info, std::string* err);

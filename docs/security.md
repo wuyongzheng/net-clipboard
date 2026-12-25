@@ -1,0 +1,58 @@
+# Security model
+
+Clips are encrypted and authenticated (AES-256-GCM) on the copier and
+decrypted on the paster. Both roles can decrypt the metadata locally.
+The server and proxy do not receive the encryption key.
+
+| | Server operator | Corporate proxy (even with HTTPS inspection) | Anyone with your credentials |
+|---|---|---|---|
+| Clip content | no | no | yes |
+| Clip ID | yes | yes | yes |
+| Sizes, times, IP addresses | yes | yes, and the server's host name | — |
+| Forge a valid new clip | no (detected) | no (detected) | yes |
+
+The paster sends only GET requests carrying the clip ID to the server.
+Proxy login goes to the proxy. The [upload guard](architecture.md#upload-guard-paster-must-never-upload)
+prevents the paster from sending local clipboard data.
+
+**Limits and your responsibilities**
+
+- **Your password is the whole security.** Anyone who has the clip ID and
+  the encrypted clip (the server, or the proxy) can guess passwords offline.
+  PBKDF2 slows this down but cannot save a weak password. Use a long,
+  random one.
+- **Trust the copier PC.** Whatever is on its clipboard arrives on the
+  corporate PC. The proxy cannot scan encrypted clips. Windows files are
+  marked as downloaded from the Internet (Office opens them in Protected View)
+  and are scanned by the corporate PC's antivirus when written to disk.
+- **Auto-paste presses Ctrl+V in the active window.** Pasting text into a
+  terminal can run commands, just as with a manual paste. Auto-paste can be
+  turned off in Settings.
+- **A misbehaving server can withhold a clip or serve an older one of
+  yours, but cannot forge one.** The notification shows when the clip was
+  copied (e.g. "1 min ago"), so a stale clip is visible.
+- **The server has no access control.** Anyone can upload clips under
+  random IDs, which uses memory and can evict yours early. Anyone who knows
+  your ID can also download or replace your encrypted blob. Clients reject
+  unauthenticated data. Use firewall rules to limit access.
+
+Using net-clipboard may be restricted by your employer's IT policy. Check
+before using it at work.
+
+## Metadata and local files
+
+The clipboard information and the payload are separately encrypted.
+The server sees their sizes and whether you requested information or a
+full clip. It sets the expiration time independently. A server or proxy
+could misreport expiration, and a clip can be replaced or evicted before
+the advertised time.
+
+On Windows, DPAPI protects the derived credentials. On Linux, protect
+`config.ini` as carefully as your password. Its contents are sufficient
+to use the clip from another machine. Keep diagnostics and `info` output
+private if filenames or hostnames are sensitive.
+
+Linux extraction rejects symlinks, invalid paths and overwrites by default.
+Use `--force` only when the existing files can be replaced. Treat received
+files and arbitrary bytes from `ps` as untrusted input. A terminal can
+interpret control sequences in those bytes.

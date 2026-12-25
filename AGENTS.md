@@ -22,7 +22,8 @@ agent-private memory store.
 One-way clipboard transfer: copier (Internet PC) → server → paster (corporate
 PC behind an NTLM, TLS-inspecting HTTP proxy). Either end can also run
 the headless Linux CLI. See README.md (users),
-docs/server.md and docs/troubleshooting.md (more user detail),
+docs/windows.md, docs/linux.md, docs/security.md, docs/server.md and
+docs/troubleshooting.md (more user detail),
 docs/architecture.md, docs/protocol.md, docs/building.md (developers).
 
 ## Build and test
@@ -87,12 +88,23 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
 
 ## Decisions log
 
+- 2026-12-25: v0.4.0 uses NCB2 with separately authenticated NCM1 and
+  NCP5 sections, replaced together. Metadata is at most 384 plaintext
+  bytes including a 200-byte name budget. Info works in both roles and
+  never downloads the payload, stages files, changes the clipboard or
+  refreshes LRU. Server -max-age defaults to 0, example 24h. Expiry is
+  reported in Unix seconds. See docs/protocol.md.
+- 2026-12-25: cs/ps carry arbitrary unnamed bytes. Preserve all line
+  endings and write raw stdout even to a terminal. Windows accepts only
+  UTF-8 strings without embedded NUL. CLI info supports --field and
+  --json. Keep progress on stderr and the README short.
+
 - 2026-12-25: C++17 clients in client/common, client/windows and client/linux.
   NCP4 replaces NCP3 with Zstandard level 3. Paths are strict UTF-8 with a
   u16 byte length, slash separators and no normalization. Both clients apply
   the same Windows component restrictions. Exercise Chinese paths both ways.
-- 2026-12-25: Linux CLI copy/paste (cf/pf) always mean files, cs/ps always
-  mean UTF-8 strings with LF/CRLF conversion. XDG config stores derived secrets
+- 2026-12-25: Linux CLI copy/paste (cf/pf) always mean files. The original cs/ps
+  text conversion was removed in v0.4.0. XDG config stores derived secrets
   with mode 0600 in a 0700 directory. Mode is fixed at init and locked before
   dispatch. Linux uses libcurl environment proxy conventions, no NTLM. No
   Linux staging or execute bits. GitHub Actions builds native amd64 and arm64

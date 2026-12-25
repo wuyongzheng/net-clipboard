@@ -1,4 +1,6 @@
 """Exercise the real CLI against a local server, optionally with Windows peers."""
+import json
+import re
 import os
 from pathlib import Path
 import socket
@@ -30,13 +32,19 @@ def start(stack, cmd, address, log):
     raise RuntimeError("test server did not start")
 
 
-def cli(role, *args, data=b"", error=None, extra=None, cwd=None):
+def cli(role, *args, data=b"", error=None, extra=None, cwd=None, status=None, info_size=False):
     settings = dict(env, XDG_CONFIG_HOME=str(root / role))
     settings.update(extra or {})
     p = subprocess.run([build / "net-clipboard", *args], input=data, capture_output=True,
                        cwd=cwd or root, env=settings, timeout=30)
     assert (p.returncode != 0) == bool(error), (args[0], p.returncode, p.stderr)
     assert b"p\xc3\xa4ssword" not in p.stderr
+    if status is not None:
+        assert p.returncode == status, (p.returncode, p.stderr)
+    if info_size:
+        n = int(re.search(rb"GET 200, (\d+) bytes", p.stderr).group(1))
+        assert 28 < n <= 412
+        print(f"Encrypted info response: {n} bytes")
     if error:
         assert error in p.stderr and not p.stdout, (args[0], p.stderr)
     return p.stdout
@@ -49,7 +57,7 @@ def windows(*args):
 with ExitStack() as stack:
     root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
     log = stack.enter_context((build / "e2e-server.log").open("w"))
-    start(stack, [build / "net-clipboard-server", "-http", addr], addr, log)
+    start(stack, [build / "net-clipboard-server", "-http", addr, "-max-age", "24h"], addr, log)
     start(stack, [sys.executable, "-I", "client/tests/intercept_server.py", sys.argv[2]], intercept, log)
     for role in ("copier", "paster"):
         settings = f"{role}\nhttp://{addr}\n测试用户\npässword\n".encode()
@@ -64,16 +72,32 @@ with ExitStack() as stack:
     cfg.chmod(0o600)
     cli("paster", "cf", "nonexistent", error=b"cannot upload")
     cli("paster", "copy-string", error=b"cannot upload")
-    cli("paster", "ps", error=b"no clip")
-    cli("copier", "cs", data=b"bad\0text", error=b"UTF-8")
-    cli("copier", "cs", data=b"\xc0\x80", error=b"UTF-8")
+    cli("paster", "ps", error=b"no clip", status=3)
+    cli("paster", "info", "--json", error=b"no clip", status=3)
+    cli("paster", "i", "-f", "unknown", error=b"valid field", status=2)
+    cli("paster", "info", "--json", "-f", "files", error=b"Usage", status=2)
+    prev = None
+    for raw in (b"", b"a\rb\r\nc\n", bytes(range(256)), b"\0" + os.urandom((1 << 20) - 1)):
+        cli("copier", "cs", data=raw)
+        meta = json.loads(cli("paster", "i", "--json", "-v", info_size=True))
+        assert meta["has_string"] and not meta["has_files"] and meta["formats"] == ["Byte string"]
+        assert meta["original_size"] == len(raw) and meta["format_sizes"] == [len(raw)]
+        assert 86390 < meta["expires"] - time.time() <= 86400
+        assert len(meta["revision"]) == 32 and meta["revision"] != prev
+        prev = meta["revision"]
+        assert cli("copier", "info", "--field", "revision") == prev.encode() + b"\n"
+        assert cli("paster", "i", "-f", "expires") == f'{meta["expires"]}\n'.encode()
+        assert cli("paster", "ps", "-q") == raw
+    if wine:
+        windows("--interop", "binary", addr)
     cli("copier", "copy-string", "literal")
     assert cli("paster", "-v", "paste-string") == b"literal"
-    cli("paster", "paste", error=b"no files")
+    cli("paster", "paste", error=b"no files", status=4)
     msg = "你好\n📊".encode()
     cli("copier", "cs", data=msg)
     assert cli("paster", "ps") == msg
     proxy = {"http_proxy": "http://" + intercept}
+    cli("copier", "i", extra=proxy, error=b"HTTP 302")
     cli("paster", "ps", extra=proxy, error=b"HTTP 302")
     assert cli("paster", "ps", extra=dict(proxy, NO_PROXY="127.0.0.1")) == msg
     if wine:
@@ -91,7 +115,11 @@ with ExitStack() as stack:
     (root / "CON").touch()
     cli("copier", "cf", "CON", error=b"reserved")
     cli("copier", "copy", "./资料/", "empty")
-    cli("paster", "ps", error=b"no plain text")
+    cli("paster", "ps", error=b"no plain text", status=4)
+    meta = json.loads(cli("paster", "info", "--json"))
+    assert meta["files"] == 2 and meta["directories"] == 2 and meta["names"] == ["资料", "empty"]
+    assert cli("paster", "info", "-f", "names") == "资料\nempty\n".encode()
+    assert "资料/".encode() in cli("copier", "i")
     if wine:
         windows("--interop", "files", addr)
     dest = root / "out"
@@ -115,7 +143,9 @@ with ExitStack() as stack:
     assert (dest / "empty").stat().st_size == 0
     if wine:
         windows("--interop", "send", addr)
-        assert cli("paster", "ps") == msg
+        meta = json.loads(cli("paster", "info", "--json"))
+        assert meta["has_string"] and meta["has_files"] and meta["names"] == ["资料"]
+        assert cli("paster", "ps") == "你好\r\n📊".encode()
         output.unlink()
         cli("paster", "paste", cwd=dest)
         assert output.read_bytes() == data

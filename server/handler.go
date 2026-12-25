@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"fmt"
 	"io"
 	"log"
@@ -39,10 +40,24 @@ func validID(id string) bool {
 	return true
 }
 
+// NCB2 framing only. Each encrypted section includes a nonce and tag.
+func metadata(data []byte) []byte {
+	const overhead = 12 + 16
+	if len(data) < 8 || string(data[:4]) != "NCB2" {
+		return nil
+	}
+	n := int(binary.LittleEndian.Uint32(data[4:8]))
+	if n <= overhead || n > 512 || len(data) <= 8+n+overhead {
+		return nil
+	}
+	return data[8 : 8+n]
+}
+
 // NewHandler returns the HTTP API:
 //
 //	GET  /             HTML page (for checks and proxy confirmations in a browser)
 //	PUT  /v1/clip/{id} store the request body as the clip for id
+//	GET  /v1/clip/{id}/info return only the encrypted metadata, without touching LRU
 //	GET  /v1/clip/{id} return the clip for id, 404 if none
 func NewHandler(s *Store) http.Handler {
 	mux := http.NewServeMux()
@@ -51,23 +66,31 @@ func NewHandler(s *Store) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		io.WriteString(w, rootPage)
 	})
-	mux.HandleFunc("GET /v1/clip/{id}", func(w http.ResponseWriter, r *http.Request) {
+	get := func(w http.ResponseWriter, r *http.Request, info bool) {
 		id := r.PathValue("id")
 		if !validID(id) {
 			http.Error(w, "invalid id", http.StatusBadRequest)
 			return
 		}
-		data, ok := s.Get(id)
-		if !ok {
+		data, expires := s.Get(id, !info)
+		if data == nil {
 			http.Error(w, "no clip", http.StatusNotFound)
 			return
 		}
+		if info {
+			data = metadata(data)
+		}
 		h := w.Header()
+		if !expires.IsZero() {
+			h.Set("X-Net-Clipboard-Expires", fmt.Sprint(expires.Unix()))
+		}
 		h.Set("Content-Type", "application/octet-stream")
 		h.Set("Content-Length", fmt.Sprint(len(data)))
 		h.Set("Cache-Control", "no-store")
 		w.Write(data)
-	})
+	}
+	mux.HandleFunc("GET /v1/clip/{id}", func(w http.ResponseWriter, r *http.Request) { get(w, r, false) })
+	mux.HandleFunc("GET /v1/clip/{id}/info", func(w http.ResponseWriter, r *http.Request) { get(w, r, true) })
 	mux.HandleFunc("PUT /v1/clip/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if !validID(id) {
@@ -90,8 +113,8 @@ func NewHandler(s *Store) http.Handler {
 			http.Error(w, "clip too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		if len(data) == 0 {
-			http.Error(w, "empty clip", http.StatusBadRequest)
+		if metadata(data) == nil {
+			http.Error(w, "invalid NCB2 framing", http.StatusBadRequest)
 			return
 		}
 		if n := s.Put(id, data); n > 0 {

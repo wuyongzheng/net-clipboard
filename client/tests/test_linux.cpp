@@ -11,7 +11,7 @@ int main() {
     assert(hex_encode(k.id) == "60ad5b0e7894e89b66ae5b8973a312a3385230793baebc8a348c1f4bd8229d37");
     Bytes blob, plain;
     for (const auto& input : {Bytes{}, Bytes{1, 2, 3}}) {
-        assert(encrypt_blob(k, input, blob, &err));
+        assert(encrypt_blob(k, serialize_info({}, input.size()), input, blob, &err));
         assert(decrypt_blob(k, blob, plain, &err) && plain == input);
         blob.back() ^= 1;
         assert(!decrypt_blob(k, blob, plain, &err) && plain.empty());
@@ -22,7 +22,7 @@ int main() {
         assert(false);
     } catch (const std::runtime_error&) {}
     try {
-        net_put_clip({Mode::Copier, "", k}, blob, false);
+        net_put_clip({Mode::Copier, "", k}, blob, {});
         assert(false);
     } catch (const std::runtime_error& e) {
         assert(std::string(e.what()) == "upload disabled");

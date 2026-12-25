@@ -148,7 +148,7 @@ void extract_files(const Payload& p, const std::string& destination, bool force)
     long limit = fpathconf(root.get(), _PC_NAME_MAX);
     std::map<std::string, bool> types;
     for (const auto& e : p.entries) {
-        if (e.kind == EntryKind::ClipboardFormat) continue;
+        if (!e.is_path()) continue;
         check_name(e.name);
         // A valid Windows component may exceed a Linux filesystem's byte limit.
         for (size_t start = 0; limit > 0;) {
@@ -163,7 +163,7 @@ void extract_files(const Payload& p, const std::string& destination, bool force)
     }
     for (bool dry_run : {true, false}) {
         for (const auto& e : p.entries) {
-            if (e.kind == EntryKind::ClipboardFormat) continue;
+            if (!e.is_path()) continue;
             if (dry_run) {
                 for (size_t pos = e.name.find('/'); pos != e.name.npos; pos = e.name.find('/', pos + 1)) {
                     auto it = types.find(e.name.substr(0, pos));

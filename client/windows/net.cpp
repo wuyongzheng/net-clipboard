@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "log.h"
+#include "info.h"
 #include "payload.h"
 
 static volatile LONG g_mode = (LONG)Mode::Unset;
@@ -160,7 +161,11 @@ bool read_all(HINTERNET req, Bytes& out, size_t limit, const NetProgress* progre
     out.clear();
     DWORD total = 0, len = sizeof total;
     if (!HttpQueryInfoW(req, HTTP_QUERY_CONTENT_LENGTH | HTTP_QUERY_FLAG_NUMBER, &total, &len, nullptr)) total = 0;
-    if (total && total <= limit) out.reserve(total);
+    if (total > limit) {
+        if (err) *err = "response too large";
+        return false;
+    }
+    if (total) out.reserve(total);
     uint8_t buf[65536];
     for (;;) {
         if (progress && *progress) (*progress)(out.size(), total);
@@ -199,6 +204,7 @@ HINTERNET open_session(const ProxyOptions& proxy, std::string* err) {
 
 struct Response {
     DWORD status = 0;
+    uint64_t expires = 0;
     bool from_server = false;  // carries the marker header
     std::string location;      // Location header of a redirect, for the log
     Bytes body;
@@ -206,7 +212,7 @@ struct Response {
 
 // Performs one request.
 bool request(const ProxyOptions& proxy, const wchar_t* verb, const std::wstring& url, const Bytes* body,
-             Response& resp, std::string* err, const NetProgress* progress = nullptr) {
+             Response& resp, std::string* err, const NetProgress* progress = nullptr, bool info = false) {
     // Upload guard (see net.h).
     if (wcscmp(verb, L"GET") != 0 && net_locked_mode() != Mode::Copier) {
         log_error("REFUSED %ls request: this program is in %s mode and never uploads", verb,
@@ -289,7 +295,17 @@ bool request(const ProxyOptions& proxy, const wchar_t* verb, const std::wstring&
         resp.location = code >= 300 && code < 400 ? query_string(req.h, HTTP_QUERY_LOCATION) : std::string();
         std::string read_err;
         bool clip = is_get && code == 200 && resp.from_server;
-        bool read_ok = read_all(req.h, resp.body, kMaxResponse, clip ? progress : nullptr, &read_err);
+        if (info && clip) {
+            wchar_t value[64] = L"X-Net-Clipboard-Expires";
+            DWORD bytes = sizeof value;
+            if (HttpQueryInfoW(req.h, HTTP_QUERY_CUSTOM, value, &bytes, nullptr)) {
+                wchar_t* end = nullptr;
+                uint64_t expires = wcstoull(value, &end, 10);
+                if (value[0] >= L'0' && value[0] <= L'9' && !*end) resp.expires = expires;
+            }
+        }
+        size_t limit = info && clip ? kMaxInfo + kSectionOverhead : kMaxResponse;
+        bool read_ok = read_all(req.h, resp.body, limit, clip ? progress : nullptr, &read_err);
         log_info("HTTP exchange %d (%lu ms):\r\n  request headers:%s\r\n  request body: %s\r\n  response headers:%s"
                  "\r\n  response body: %s",
                  attempt, (unsigned long)(GetTickCount() - start),
@@ -371,6 +387,20 @@ NetStatus net_get_clip(const ProxyOptions& proxy, const std::wstring& url, Bytes
         return NetStatus::NotFound;
     }
     return failure(r, proxy, err);
+}
+
+NetStatus net_get_info(const ProxyOptions& proxy, const std::wstring& url, const Keys& keys,
+                       ClipInfo& info, std::string* err) {
+    Response r;
+    if (!request(proxy, L"GET", url + L"/info", nullptr, r, err, nullptr, true)) return NetStatus::Failed;
+    if (r.from_server && r.status == 404) {
+        if (err) *err = "No clip available. It may have expired.";
+        return NetStatus::NotFound;
+    }
+    if (!r.from_server || r.status != 200) return failure(r, proxy, err);
+    if (!decrypt_info(keys, r.body, info, err)) return NetStatus::Failed;
+    info.expires = r.expires;
+    return NetStatus::Ok;
 }
 
 void net_log_proxy_settings(const ProxyOptions& proxy) {

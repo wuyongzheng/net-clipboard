@@ -13,8 +13,10 @@ struct Keys {
 // failure, with a message in *err.
 bool derive_keys(const std::string& username, const std::string& password, Keys& out, std::string* err);
 
-// Encrypts plaintext into a blob bound to the given ID.
-bool encrypt_blob(const Keys& k, const Bytes& plaintext, Bytes& blob, std::string* err);
+struct ClipInfo;
+// NCB2 binds both sections to the slot and the payload to this exact metadata.
+bool decrypt_info(const Keys& k, const Bytes& section, ClipInfo& info, std::string* err);
+bool encrypt_blob(const Keys& k, const Bytes& metadata, const Bytes& plaintext, Bytes& blob, std::string* err);
 // Decrypts and authenticates a blob. Fails if the blob was tampered with or
 // made with different keys.
 bool decrypt_blob(const Keys& k, const Bytes& blob, Bytes& plaintext, std::string* err);

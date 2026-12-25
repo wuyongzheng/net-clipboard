@@ -81,12 +81,9 @@ bool encode_text(const std::string& utf8, Bytes& out) {
         out.push_back(static_cast<uint8_t>(u));
         out.push_back(static_cast<uint8_t>(u >> 8));
     };
-    uint32_t prev = 0;
     for (std::string_view s(utf8); !s.empty();) {
         uint32_t cp;
         if (!next(s, cp) || !cp) return false;
-        if (cp == '\n' && prev != '\r') put('\r');
-        prev = cp;
         if (cp > 0xffff) {
             cp -= 0x10000;
             put(0xd800 + (cp >> 10));
@@ -112,7 +109,6 @@ bool decode_text(const Bytes& in, std::string& out) {
             if (i >= in.size() || cp >= 0xdc00 || unit(i) < 0xdc00 || unit(i) > 0xdfff) return false;
             cp = 0x10000 + ((cp - 0xd800) << 10) + (unit(i) - 0xdc00);
         }
-        if (cp == '\r' && i + 2 < in.size() && unit(i + 2) == '\n') continue;
         if (cp < 128) {
             out.push_back(static_cast<char>(cp));
             continue;

@@ -3,80 +3,99 @@ package main
 import (
 	"container/list"
 	"sync"
+	"time"
 )
 
-// Store keeps at most one opaque (encrypted) clip per ID, in memory only.
-// When a limit is exceeded, the least recently used clips are evicted.
-// "Used" means written or read.
+// Store keeps one immutable blob per ID. Only PUTs and full reads refresh LRU.
 type Store struct {
-	mu         sync.Mutex
-	maxClip    int64
-	maxTotal   int64
-	maxEntries int
-	total      int64
-	lru        *list.List // front = most recently used; values are *entry
-	byID       map[string]*list.Element
+	mu                sync.Mutex
+	maxClip, maxTotal int64
+	maxEntries        int
+	maxAge            time.Duration
+	now               func() time.Time
+	total             int64
+	lru               *list.List
+	byID              map[string]*list.Element
 }
 
 type entry struct {
-	id   string
-	data []byte // never modified after insertion
+	id      string
+	data    []byte
+	expires time.Time // zero when expiration is disabled
 }
 
-// Stats is a snapshot of store usage.
 type Stats struct {
 	Entries int
 	Bytes   int64
 }
 
-func NewStore(maxClip, maxTotal int64, maxEntries int) *Store {
-	return &Store{
-		maxClip:    maxClip,
-		maxTotal:   maxTotal,
-		maxEntries: maxEntries,
-		lru:        list.New(),
-		byID:       make(map[string]*list.Element),
+func NewStore(maxClip, maxTotal int64, maxEntries int, maxAge time.Duration) *Store {
+	return &Store{maxClip: maxClip, maxTotal: maxTotal, maxEntries: maxEntries,
+		maxAge: maxAge, now: time.Now, lru: list.New(), byID: make(map[string]*list.Element)}
+}
+
+func (s *Store) remove(el *list.Element) {
+	e := s.lru.Remove(el).(*entry)
+	delete(s.byID, e.id)
+	s.total -= int64(len(e.data))
+}
+
+func (s *Store) expireLocked(now time.Time) {
+	for _, el := range s.byID {
+		if !el.Value.(*entry).expires.After(now) {
+			s.remove(el)
+		}
 	}
 }
 
-// Put stores data under id, replacing any previous clip. It returns the
-// number of other clips evicted to make room. The caller must have checked
-// len(data) <= maxClip. Put takes ownership of data.
+func (s *Store) Expire() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.maxAge > 0 {
+		s.expireLocked(s.now())
+	}
+}
+
+// Put takes ownership of a validated blob, replacing both sections atomically.
 func (s *Store) Put(id string, data []byte) (evicted int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if el, ok := s.byID[id]; ok {
-		e := el.Value.(*entry)
-		s.total -= int64(len(e.data))
-		e.data = data
-		s.total += int64(len(data))
-		s.lru.MoveToFront(el)
-	} else {
-		s.byID[id] = s.lru.PushFront(&entry{id: id, data: data})
-		s.total += int64(len(data))
+	if el := s.byID[id]; el != nil {
+		s.remove(el)
 	}
+	e := &entry{id: id, data: data}
+	if s.maxAge > 0 {
+		now := s.now()
+		e.expires = now.Add(s.maxAge)
+		if s.total+int64(len(data)) > s.maxTotal || s.lru.Len() >= s.maxEntries {
+			s.expireLocked(now)
+		}
+	}
+	s.byID[id] = s.lru.PushFront(e)
+	s.total += int64(len(data))
 	for s.lru.Len() > 1 && (s.total > s.maxTotal || s.lru.Len() > s.maxEntries) {
-		el := s.lru.Back()
-		e := el.Value.(*entry)
-		s.lru.Remove(el)
-		delete(s.byID, e.id)
-		s.total -= int64(len(e.data))
+		s.remove(s.lru.Back())
 		evicted++
 	}
 	return evicted
 }
 
-// Get returns the clip stored under id and marks it as recently used.
-// The returned slice must not be modified.
-func (s *Store) Get(id string) ([]byte, bool) {
+// Get returns a snapshot. Callers must treat the returned bytes as read-only.
+func (s *Store) Get(id string, touch bool) ([]byte, time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	el, ok := s.byID[id]
-	if !ok {
-		return nil, false
+	el := s.byID[id]
+	if el != nil {
+		e := el.Value.(*entry)
+		if e.expires.IsZero() || e.expires.After(s.now()) {
+			if touch {
+				s.lru.MoveToFront(el)
+			}
+			return e.data, e.expires
+		}
+		s.remove(el)
 	}
-	s.lru.MoveToFront(el)
-	return el.Value.(*entry).data, true
+	return nil, time.Time{}
 }
 
 func (s *Store) Stats() Stats {

@@ -17,6 +17,7 @@ net-clipboard-server [options]
   -max-clip SIZE     largest accepted clip (default 32M)
   -max-total SIZE    memory for all clips (default 512M)
   -max-entries N     number of clips (default 10000)
+  -max-age DURATION  lifetime from upload, e.g. 24h (default 0, indefinite)
   -version           print version
 ```
 
@@ -25,8 +26,8 @@ At least one of `-http` and `-https` is required; both may be used at once.
 Examples:
 
 ```
-# HTTPS only
-net-clipboard-server -https :443 -cert fullchain.pem -key privkey.pem
+# HTTPS with a 24-hour lifetime
+net-clipboard-server -https :443 -cert fullchain.pem -key privkey.pem -max-age 24h
 
 # plain HTTP only, on port 8080 (client server URL: http://HOST:8080)
 net-clipboard-server -http :8080
@@ -45,6 +46,20 @@ first 8 characters of the clip ID).
 Clips are kept in memory only, one per clip ID. A new copy replaces the old
 one; when `-max-total` or `-max-entries` is reached, the least recently used
 clips are dropped. Restarting the server clears all clips.
+
+## Expiration and clipboard info
+
+By default clips have no time limit. Use a positive Go duration such as
+`30m`, `24h` or `168h` for `-max-age`. The server starts a new lifetime
+on each successful upload. A GET for either endpoint returns 404 as soon
+as the clip expires. A background sweep removes expired entries every
+minute when expiration is enabled.
+
+Both successful reads include the deadline as Unix seconds in
+`X-Net-Clipboard-Expires` when configured. Reading never extends the
+lifetime. A metadata query leaves the LRU order unchanged. A full fetch
+moves the clip to the front. If you run a reverse proxy, allow
+`GET /v1/clip/{id}/info` and forward both `X-Net-Clipboard` headers.
 
 ## Example: systemd with Let's Encrypt
 

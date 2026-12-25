@@ -532,7 +532,7 @@ bool stage_files(const Payload& p, const std::wstring& root, std::vector<std::ws
     if (!p.has_files()) return true;
     size_t files = 0;
     for (const auto& e : p.entries) {
-        if (e.kind == EntryKind::ClipboardFormat) continue;
+        if (!e.is_path()) continue;
         std::string why;
         if (!valid_relative_path(e.name, &why)) {
             if (err) *err = "the clip contains an invalid file name \"" + e.name + "\": " + why;
@@ -561,7 +561,7 @@ bool stage_files(const Payload& p, const std::wstring& root, std::vector<std::ws
     size_t done = 0;
     std::set<std::wstring> seen_top;
     for (const auto& e : p.entries) {
-        if (e.kind == EntryKind::ClipboardFormat) continue;
+        if (!e.is_path()) continue;
         std::wstring rel = to_backslashes(from_utf8(e.name));
         if (!make_parents(dir, rel, err)) return false;
         if (e.kind == EntryKind::Directory) {

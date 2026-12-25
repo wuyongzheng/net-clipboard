@@ -19,7 +19,7 @@ CC_WIN  ?= $(subst g++,gcc,$(CXX))
 CXX_LINUX ?= g++
 PKG_CONFIG ?= pkg-config
 PACKAGES = libcurl libcrypto libzstd
-COMMON = util blob payload compress text
+COMMON = util info blob payload compress text
 FLAGS = -std=c++17 -O2 -Wall -Wextra -MMD -MP -Iclient/common
 WINFLAGS = $(FLAGS) -Iclient/windows -Ithird_party/zstd -municode -DUNICODE -D_UNICODE \
            -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00
@@ -61,7 +61,7 @@ $(OBJ)/app.res.o: $(RES)/app.rc $(RES)/resource.h client/common/version.h $(RES)
                   $(wildcard $(RES)/*.ico) THIRD-PARTY-NOTICES.txt LICENSE | $(OBJ)
 	$(WINDRES) -I $(RES) -I client/common -I . -O coff -o $@ $<
 
-LINCORE = $(COMMON) crypto files config net
+LINCORE = $(COMMON) crypto files config net output
 LINOBJS = $(LINCORE:%=$(LIN)/%.o)
 cli: $(BUILD)/net-clipboard
 

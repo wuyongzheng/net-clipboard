@@ -11,10 +11,12 @@
 enum class EntryKind : uint8_t {
     ClipboardFormat = 1,  // name = clipboard format name, data = raw bytes
     File = 2,             // name = relative path ('/'-separated), data = contents
-    Directory = 3,        // name = relative path, no data
+    Directory = 3,
+    ByteString = 4,       // unnamed, unmodified bytes (Linux cs)        // name = relative path, no data
 };
 
 struct Entry {
+    bool is_path() const { return kind == EntryKind::File || kind == EntryKind::Directory; }
     EntryKind kind = EntryKind::ClipboardFormat;
     std::string name;  // UTF-8
     Bytes data;

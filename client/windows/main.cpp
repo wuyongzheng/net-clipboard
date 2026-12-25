@@ -16,6 +16,7 @@
 #include "formats.h"
 #include "hotkey.h"
 #include "log.h"
+#include "info.h"
 #include "net.h"
 #include "paste.h"
 #include "payload.h"
@@ -29,7 +30,7 @@ const UINT WM_APP_STATUS = WM_APP + 3;
 const int kHotkeyId = 1;
 const UINT kTrayId = 1;
 
-enum Cmd { IDM_SEND = 1000, IDM_FETCH_PASTE, IDM_FETCH, IDM_SETTINGS, IDM_LOG, IDM_EXIT };
+enum Cmd { IDM_SEND = 1000, IDM_FETCH_PASTE, IDM_FETCH, IDM_INFO, IDM_SETTINGS, IDM_LOG, IDM_EXIT };
 
 HINSTANCE g_inst;
 HWND g_hwnd;
@@ -145,8 +146,11 @@ std::string current_status() {
     return s;
 }
 
+enum class Action { Send, Fetch, Info };
+
 struct Job {
-    bool send;  // true: read clipboard + encrypt + PUT; false: GET + decrypt + write files
+    Action action;
+    ClipInfo info;
     Keys keys;
     std::wstring url;
     ProxyOptions proxy;
@@ -206,11 +210,12 @@ void run_send(Job* j) {
         return;
     }
     j->description = describe(p);
+    Bytes metadata = serialize_info(p, plain.size());
     p.entries.clear();
     log_info("sending %s; %s of clipboard data packed into %s", j->description.c_str(), format_size(raw).c_str(),
              format_size(plain.size()).c_str());
     Bytes blob;
-    if (encrypt_blob(j->keys, plain, blob, &j->err)) {
+    if (encrypt_blob(j->keys, metadata, plain, blob, &j->err)) {
         set_status("Uploading " + format_size(blob.size()));
         NetStatus st = net_put_clip(j->proxy, j->url, blob, &j->err);
         j->ok = st == NetStatus::Ok;
@@ -227,7 +232,9 @@ void run_fetch(Job* j) {
         DWORD now = GetTickCount();
         if (done && now - last < 200) return;
         last = now;
-        set_status("Downloading " + format_size(done) + (total ? " of " + format_size(total) : std::string()));
+        std::string status = "Downloading " + format_size(done);
+        if (total) status += " of " + format_size(total) + " (" + std::to_string(done * 100 / total) + "%)";
+        set_status(status);
     });
     j->intercepted = st == NetStatus::Intercepted;
     if (st != NetStatus::Ok) return;
@@ -239,6 +246,7 @@ void run_fetch(Job* j) {
         j->err = "clip content is malformed (sent by an incompatible version?)";
         return;
     }
+    if (!prepare_clipboard(j->payload, &j->err)) return;
     j->description = describe(j->payload);
     if (j->payload.has_files()) set_status("Writing files");
     j->ok = stage_files(j->payload, staging_root(), &j->files, set_status, &j->err);
@@ -253,10 +261,17 @@ DWORD WINAPI job_thread(LPVOID arg) {
     // OLE: virtual files on the clipboard; COM: image conversion.
     HRESULT hr = OleInitialize(nullptr);
     DWORD start = GetTickCount();
-    if (j->send)
-        run_send(j);
-    else
-        run_fetch(j);
+    switch (j->action) {
+        case Action::Send: run_send(j); break;
+        case Action::Fetch: run_fetch(j); break;
+        case Action::Info: {
+            set_status("Checking clipboard info");
+            NetStatus st = net_get_info(j->proxy, j->url, j->keys, j->info, &j->err);
+            j->ok = st == NetStatus::Ok;
+            j->intercepted = st == NetStatus::Intercepted;
+            break;
+        }
+    }
     wipe(j->keys.key);
     j->ms = GetTickCount() - start;
     if (SUCCEEDED(hr)) OleUninitialize();
@@ -264,14 +279,21 @@ DWORD WINAPI job_thread(LPVOID arg) {
     return 0;
 }
 
-bool start_job(Job* j) {
+bool start_job(Action action, bool paste = false, HWND target = nullptr) {
+    auto j = new Job{};
+    j->action = action;
+    j->keys = g_keys;
+    j->url = clip_url(g_cfg.server, g_keys.id);
+    j->proxy = g_cfg.proxy;
+    j->paste = paste;
+    j->target = target;
     EnterCriticalSection(&g_status_lock);
-    g_status = j->send ? "Starting" : "Connecting";
+    g_status = j->action == Action::Send ? "Starting" : "Connecting";
     LeaveCriticalSection(&g_status_lock);
     HANDLE t = CreateThread(nullptr, 0, job_thread, j, 0, nullptr);
     if (!t) {
         log_error("CreateThread failed: %s", win_error_message(GetLastError()).c_str());
-        notify(true, j->send ? "Send failed" : "Fetch failed", "cannot start a thread");
+        notify(true, j->action == Action::Send ? "Send failed" : "Fetch failed", "cannot start a thread");
         delete j;
         return false;
     }
@@ -279,9 +301,9 @@ bool start_job(Job* j) {
     g_busy = true;
     // Immediate feedback: busy icon, status tooltip and a notification.
     tray_update(true, current_status());
-    if (j->send)
+    if (j->action == Action::Send)
         notify(false, "Sending...", "Reading the clipboard and uploading it to the server.", true);
-    else
+    else if (j->action == Action::Fetch)
         notify(false, "Fetching...", "Downloading the clip from the server.", true);
     return true;
 }
@@ -306,38 +328,15 @@ void start_send() {
         return;
     }
     if (!ready_for_job()) return;
-    auto j = std::make_unique<Job>();
-    j->send = true;
-    j->keys = g_keys;
-    j->url = clip_url(g_cfg.server, g_keys.id);
-    j->proxy = g_cfg.proxy;
     log_info("send requested");
-    start_job(j.release());
+    start_job(Action::Send);
 }
 
 void start_fetch(bool paste, HWND target) {
     if (g_cfg.mode != Mode::Paster) return;
     if (!ready_for_job()) return;
-    auto j = std::make_unique<Job>();
-    j->send = false;
-    j->keys = g_keys;
-    j->url = clip_url(g_cfg.server, g_keys.id);
-    j->proxy = g_cfg.proxy;
-    j->paste = paste;
-    j->target = target;
     log_info("fetching%s", paste ? (target ? " (paste afterwards)" : " (no window to paste into)") : "");
-    start_job(j.release());
-}
-
-std::string age(uint64_t created_ms) {
-    int64_t s = ((int64_t)now_unix_ms() - (int64_t)created_ms) / 1000;
-    char buf[64];
-    if (s < 10) return "just now";
-    if (s < 120) snprintf(buf, sizeof buf, "%d s ago", (int)s);
-    else if (s < 7200) snprintf(buf, sizeof buf, "%d min ago", (int)(s / 60));
-    else if (s < 172800) snprintf(buf, sizeof buf, "%d h ago", (int)(s / 3600));
-    else snprintf(buf, sizeof buf, "%d days ago", (int)(s / 86400));
-    return buf;
+    start_job(Action::Fetch, paste, target);
 }
 
 // Shown when a proxy or the network answered instead of the server, typically
@@ -384,17 +383,43 @@ void show_intercepted_dialog(const std::string& err) {
     showing = false;
 }
 
+INT_PTR CALLBACK info_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_INITDIALOG) {
+        std::wstring lines;
+        for (wchar_t c : from_utf8(reinterpret_cast<const char*>(lp))) {
+            if (c == L'\n') lines += L'\r';
+            lines += c;
+        }
+        SetDlgItemTextW(dlg, IDC_INFO_TEXT, lines.c_str());
+        SetFocus(GetDlgItem(dlg, IDOK));
+        SetForegroundWindow(dlg);
+        return FALSE;
+    }
+    if (msg == WM_COMMAND && (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL)) {
+        EndDialog(dlg, IDOK);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 void on_job_done(Job* raw) {
     std::unique_ptr<Job> j(raw);
     g_busy = false;
     tray_update(false, std::string());
     if (j->intercepted) {
-        notify(true, j->send ? "Send failed" : "Fetch failed", "The proxy or network answered instead of the server.");
-        log_error("%s failed after %lu ms: %s", j->send ? "send" : "fetch", (unsigned long)j->ms, j->err.c_str());
+        notify(true, j->action == Action::Send ? "Send failed" : "Fetch failed", "The proxy or network answered instead of the server.");
+        log_error("%s failed after %lu ms: %s", j->action == Action::Send ? "send" : "fetch", (unsigned long)j->ms, j->err.c_str());
         show_intercepted_dialog(j->err);
         return;
     }
-    if (j->send) {
+    if (j->action == Action::Info) {
+        std::string text = j->ok ? describe_info(j->info) : j->err;
+        if (DialogBoxParamW(g_inst, MAKEINTRESOURCEW(IDD_INFO), g_hwnd, info_dialog,
+                            reinterpret_cast<LPARAM>(text.c_str())) == -1)
+            notify(true, "Clipboard info", "Could not open the information dialog.");
+        return;
+    }
+    if (j->action == Action::Send) {
         if (j->ok) {
             log_info("sent %s in %lu ms", j->description.c_str(), (unsigned long)j->ms);
             notify(false, "Sent", j->description);
@@ -410,7 +435,7 @@ void on_job_done(Job* raw) {
         return;
     }
     const Payload& p = j->payload;
-    std::string desc = j->description, when = age(p.created_unix_ms);
+    std::string desc = j->description, when = format_age(p.created_unix_ms);
     log_info("fetched %s in %lu ms, copied %s from %s", desc.c_str(), (unsigned long)j->ms, when.c_str(),
              p.host.c_str());
     std::string err;
@@ -466,6 +491,7 @@ void show_menu() {
         AppendMenuW(m, MF_STRING, IDM_FETCH, L"&Fetch to clipboard");
         SetMenuDefaultItem(m, target ? IDM_FETCH_PASTE : IDM_FETCH, FALSE);
     }
+    AppendMenuW(m, MF_STRING, IDM_INFO, L"Clipboard &info...");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | (g_in_settings ? MF_GRAYED : 0), IDM_SETTINGS, L"Se&ttings...");
     AppendMenuW(m, MF_STRING, IDM_LOG, L"Open &log");
@@ -481,6 +507,7 @@ void show_menu() {
         case IDM_SEND: start_send(); break;
         case IDM_FETCH_PASTE: start_fetch(true, target); break;
         case IDM_FETCH: start_fetch(false, nullptr); break;
+        case IDM_INFO: if (ready_for_job()) start_job(Action::Info); break;
         case IDM_SETTINGS: open_settings(); break;
         case IDM_LOG: open_log(); break;
         case IDM_EXIT: DestroyWindow(g_hwnd); break;

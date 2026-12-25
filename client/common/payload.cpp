@@ -4,8 +4,9 @@
 
 #include "compress.h"
 #include "text.h"
+#include "wire.h"
 
-static const char kPayloadMagic[4] = {'N', 'C', 'P', '4'};
+static const char kPayloadMagic[4] = {'N', 'C', 'P', '5'};
 static const uint8_t kStored = 0, kZstd = 1;
 
 uint64_t Payload::data_size() const {
@@ -23,67 +24,9 @@ uint64_t Payload::file_size() const {
 
 bool Payload::has_files() const {
     for (const auto& e : entries)
-        if (e.kind != EntryKind::ClipboardFormat) return true;
+        if (e.is_path()) return true;
     return false;
 }
-
-namespace {
-
-struct Writer {
-    Bytes b;
-    void u8(uint8_t v) { b.push_back(v); }
-    void u16(uint16_t v) { put(v, 2); }
-    void u32(uint32_t v) { put(v, 4); }
-    void u64(uint64_t v) { put(v, 8); }
-    void put(uint64_t v, int n) {
-        for (int i = 0; i < n; i++) b.push_back((uint8_t)(v >> (8 * i)));
-    }
-    void raw(const void* p, size_t n) {
-        if (n) b.insert(b.end(), (const uint8_t*)p, (const uint8_t*)p + n);
-    }
-    void str(const std::string& s) {
-        size_t n = s.size();
-        u16((uint16_t)n);
-        raw(s.data(), n);
-    }
-};
-
-struct Reader {
-    const Bytes& b;
-    size_t pos = 0;
-    bool ok = true;
-    explicit Reader(const Bytes& bytes) : b(bytes) {}
-    bool need(size_t n) {
-        if (!ok || b.size() - pos < n) ok = false;
-        return ok;
-    }
-    uint64_t get(int n) {
-        if (!need(n)) return 0;
-        uint64_t v = 0;
-        for (int i = 0; i < n; i++) v |= (uint64_t)b[pos + i] << (8 * i);
-        pos += n;
-        return v;
-    }
-    uint8_t u8() { return (uint8_t)get(1); }
-    uint16_t u16() { return (uint16_t)get(2); }
-    uint32_t u32() { return (uint32_t)get(4); }
-    uint64_t u64() { return get(8); }
-    std::string str() {
-        uint16_t n = u16();
-        if (!need(n)) return {};
-        std::string s((const char*)b.data() + pos, n);
-        pos += n;
-        return s;
-    }
-    Bytes bytes(uint32_t n) {
-        if (!need(n)) return {};
-        Bytes v(b.begin() + pos, b.begin() + pos + n);
-        pos += n;
-        return v;
-    }
-};
-
-}  // namespace
 
 // Layout: magic, u8 compression, u32 raw body size, body (compressed or not).
 Bytes serialize_payload(const Payload& p, bool compress) {
@@ -91,11 +34,12 @@ Bytes serialize_payload(const Payload& p, bool compress) {
     size_t size = kBodyHeader + p.host.size();
     for (const auto& e : p.entries) {
         if (e.name.size() > 65535 || e.data.size() > kMaxPayloadRaw || !valid_utf8(e.name)) return {};
-        if (e.kind != EntryKind::ClipboardFormat && !valid_relative_path(e.name, nullptr)) return {};
+        if (e.is_path() && !valid_relative_path(e.name, nullptr)) return {};
+        if (e.kind == EntryKind::ByteString && (p.entries.size() != 1 || !e.name.empty())) return {};
         size += kEntryHeader + e.name.size() + e.data.size();
         if (size > kMaxPayloadRaw) return {};
     }
-    Writer w;
+    wire::Writer w;
     w.b.reserve(size);
     w.u64(p.created_unix_ms);
     w.str(p.host);
@@ -111,7 +55,7 @@ Bytes serialize_payload(const Payload& p, bool compress) {
     const Bytes& body = w.b;
     Bytes packed;
     bool packed_ok = compress && zstd_compress(body, packed) && packed.size() < body.size();
-    Writer out;
+    wire::Writer out;
     out.b.reserve(9 + (packed_ok ? packed.size() : body.size()));
     out.raw(kPayloadMagic, 4);
     out.u8(packed_ok ? kZstd : kStored);
@@ -137,7 +81,7 @@ bool parse_payload(const Bytes& packed, Payload& out) {
     } else {
         return false;
     }
-    Reader r(body);
+    wire::Reader r(body);
     out = Payload{};
     out.created_unix_ms = r.u64();
     out.host = r.str();
@@ -152,10 +96,11 @@ bool parse_payload(const Bytes& packed, Payload& out) {
         e.attrs = r.u32();
         uint32_t len = r.u32();
         e.data = r.bytes(len);
-        if (r.ok && kind >= (uint8_t)EntryKind::ClipboardFormat && kind <= (uint8_t)EntryKind::Directory) {
+        if (r.ok && kind >= (uint8_t)EntryKind::ClipboardFormat && kind <= (uint8_t)EntryKind::ByteString) {
             e.kind = (EntryKind)kind;
-            if (e.kind != EntryKind::ClipboardFormat && !valid_relative_path(e.name, nullptr)) return false;
+            if (e.is_path() && !valid_relative_path(e.name, nullptr)) return false;
             if (e.kind == EntryKind::Directory && len != 0) return false;
+            if (e.kind == EntryKind::ByteString && (count != 1 || !e.name.empty())) return false;
             out.entries.push_back(std::move(e));
         }
     }

@@ -19,3 +19,6 @@ bool read_clipboard(HWND owner, Payload& out, std::string* seen, std::string* er
 // if files is not empty, those files (full paths) as a file copy (CF_HDROP
 // with "Preferred DropEffect" = copy), as Explorer does.
 bool write_clipboard(HWND owner, const Payload& p, const std::vector<std::wstring>& files, std::string* err);
+
+// Convert an unnamed byte string only when Windows can represent it as text.
+bool prepare_clipboard(Payload& p, std::string* err);

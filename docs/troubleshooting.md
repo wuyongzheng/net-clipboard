@@ -1,5 +1,14 @@
 # Troubleshooting
 
+## Check the current clip
+
+Use `net-clipboard info` on Linux or **Clipboard info** in the Windows tray
+menu. This checks the server response and authenticates the metadata without
+downloading the payload. A missing clip may have expired, been evicted or
+been lost on restart. Check credentials and copy again. Upgrade the server
+and both clients together for 0.4.0. When a reverse proxy is involved,
+check that the `/info` suffix and custom headers pass through.
+
 ## "Cannot reach the net-clipboard server" dialog
 
 Some corporate proxies stop the first visit to an unfamiliar site and

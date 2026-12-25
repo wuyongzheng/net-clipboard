@@ -71,11 +71,11 @@ static void test_derive_and_encrypt() {
 
 
     Bytes plain = B("hello clipboard"), blob, out;
-    CHECK(encrypt_blob(a, plain, blob, &err));
-    CHECK(blob.size() == 4 + 12 + plain.size() + 16);
+    CHECK(encrypt_blob(a, serialize_info({}, plain.size()), plain, blob, &err));
+    CHECK(blob.size() == 8 + serialize_info({}, 0).size() + 2 * kSectionOverhead + plain.size());
     CHECK(decrypt_blob(a, blob, out, &err) && out == plain);
     Bytes blob2;
-    CHECK(encrypt_blob(a, plain, blob2, &err) && blob2 != blob);  // random nonce
+    CHECK(encrypt_blob(a, serialize_info({}, plain.size()), plain, blob2, &err) && blob2 != blob);  // random nonce
 
     CHECK(!decrypt_blob(b, blob, out, &err));  // wrong keys
     Keys moved = a;
@@ -90,7 +90,7 @@ static void test_derive_and_encrypt() {
     CHECK(!decrypt_blob(a, Bytes(10), out, &err));
 
     Bytes empty;
-    CHECK(encrypt_blob(a, empty, blob, &err) && decrypt_blob(a, blob, out, &err) && out.empty());
+    CHECK(encrypt_blob(a, serialize_info({}, 0), empty, blob, &err) && decrypt_blob(a, blob, out, &err) && out.empty());
 }
 
 static void test_payload() {
@@ -629,10 +629,14 @@ static void e2e_round_trip(const ProxyOptions& proxy, const std::wstring& server
     p.created_unix_ms = now_unix_ms();
     p.host = "e2e";
     p.entries.push_back({EntryKind::ClipboardFormat, "CF_UNICODETEXT", Bytes{'o', 0, 'k', 0, 0, 0}});
-    CHECK(encrypt_blob(k, serialize_payload(p), blob, &err));
+    plain = serialize_payload(p);
+    CHECK(encrypt_blob(k, serialize_info(p, plain.size()), plain, blob, &err));
     bool ok = net_put_clip(proxy, url, blob, &err) == NetStatus::Ok;
     if (!ok) printf("put: %s\n", err.c_str());
     CHECK(ok);
+    ClipInfo info;
+    CHECK(net_get_info(proxy, url, k, info, &err) == NetStatus::Ok);
+    CHECK(info.host == p.host && info.has_string() && !info.has_files());
     int calls = 0;
     uint64_t last_total = 0;
     ok = net_get_clip(proxy, url, got, &err, [&](uint64_t, uint64_t total) {
@@ -705,14 +709,21 @@ static void interop(const std::wstring& op, const std::wstring& addr) {
         const wchar_t msg[] = L"你好\r\n📊";
         auto bytes = reinterpret_cast<const uint8_t*>(msg);
         p.entries.push_back({EntryKind::ClipboardFormat, kTextFormat, Bytes(bytes, bytes + sizeof msg)});
-        CHECK(encrypt_blob(keys, serialize_payload(p), blob, &err));
+        plain = serialize_payload(p);
+        CHECK(encrypt_blob(keys, serialize_info(p, plain.size()), plain, blob, &err));
         CHECK(net_put_clip(direct, url, blob, &err) == NetStatus::Ok);
     } else {
         CHECK(net_get_clip(direct, url, blob, &err) == NetStatus::Ok);
         CHECK(decrypt_blob(keys, blob, plain, &err) && parse_payload(plain, p));
-        if (op == L"text") {
+        ClipInfo info;
+        CHECK(net_get_info(direct, url, keys, info, &err) == NetStatus::Ok);
+        CHECK(info.expires > 0);
+        if (op == L"binary") {
+            CHECK(info.has_string() && !prepare_clipboard(p, &err));
+        } else if (op == L"text") {
+            CHECK(info.has_string() && prepare_clipboard(p, &err));
             auto entry = find_entry(p, kTextFormat);
-            const wchar_t msg[] = L"你好\r\n📊";
+            const wchar_t msg[] = L"你好\n📊";
             CHECK(entry && entry->data.size() == sizeof msg && !memcmp(entry->data.data(), msg, sizeof msg));
         } else {
             std::vector<std::wstring> top;

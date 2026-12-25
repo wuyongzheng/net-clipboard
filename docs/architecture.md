@@ -25,6 +25,17 @@ and cryptographic primitive signatures. The linker selects the platform's
 implementation. The Windows application builds the vendored zstd C source,
 while Linux uses system headers and links to libzstd dynamically.
 
+## Clipboard info on both platforms
+
+`common/info.cpp` builds a bounded description of the final payload,
+after format selection. `common/blob.cpp` encrypts metadata and payload
+separately and binds them together in one PUT. Both clients fetch metadata
+through a dedicated GET in either role, with no full-fetch fallback.
+The Windows info job displays a read-only dialog on the UI thread. It
+never calls the clipboard or staging code. Linux adds script outputs in
+`linux/output.cpp`. The expiration header is a server hint, separate
+from authenticated creation time.
+
 ## Linux CLI
 
 Each process performs one synchronous operation. `init` creates a private
@@ -38,10 +49,13 @@ stdin on a paster. The PUT function checks the locked mode and the single
 libcurl request function independently enforces it. A GET has no body.
 libcurl uses environment proxies and verifies TLS using system settings.
 Redirects are disabled, the marker is checked and 407 is handled separately.
-Verbose output is limited to status and byte counts.
+Verbose output is limited to status and byte counts. A libcurl callback
+updates interactive stderr at most five times per second after 500 ms.
+Quiet mode suppresses progress and transfer summaries.
 
-File and text commands select entries explicitly. The CLI converts UTF-8
-to and from CF_UNICODETEXT. Linux file extraction uses descriptor-relative
+File and byte-string commands select entries explicitly. Linux preserves
+arbitrary byte strings and converts Windows CF_UNICODETEXT to UTF-8
+without rewriting line endings. Linux file extraction uses descriptor-relative
 operations and exclusive creation. See [files and folders](protocol.md#files-and-folders).
 There is no desktop clipboard, staging area, background service or cleanup job.
 
@@ -92,7 +106,7 @@ A transfer can take a while, so every trigger gets immediate feedback:
 
 There are no percentages for uploads: WinINet's single-call
 `HttpSendRequest` is kept because it handles the NTLM proxy handshake. Only
-downloads report bytes.
+downloads report bytes and a percentage when the total is known.
 
 ### Send (copier)
 
@@ -109,7 +123,7 @@ downloads report bytes.
 4. `fit_payload()` serializes and compresses the payload. If it exceeds
    32 MB, the lowest-priority formats are dropped; files never are. If it
    still does not fit, the error gives both sizes and the limit.
-5. `encrypt_blob()` and `net_put_clip()`. A `413` from the server is
+5. `serialize_info()`, `encrypt_blob()` and `net_put_clip()`. A `413` from the server is
    reported as the server's limit (`-max-clip`).
 6. Show a notification with the result.
 
@@ -122,8 +136,8 @@ the source window may no longer be active, so copying stays a separate step.
    last external foreground window before the menu opened, tracked with
    `EVENT_SYSTEM_FOREGROUND` and ignoring our own windows and taskbar or tray
    windows.
-2. On the job thread: `net_get_clip()`, `decrypt_blob()`, `parse_payload()`
-   and `stage_files()`. The last cleans `%TEMP%\net-clipboard\` and writes
+2. On the job thread: `net_get_clip()`, `decrypt_blob()`, `parse_payload()`,
+   `prepare_clipboard()` and `stage_files()`. The last cleans `%TEMP%\net-clipboard\` and writes
    any files to a new folder below it.
    That folder is therefore never more than one fetch: it is also emptied at
    startup (crashes, power loss) and on `WM_ENDSESSION` (shutdown, logoff).
@@ -262,8 +276,9 @@ and is not visible; its failures surface as WinINet error codes.
 
 - `store.go`: `map[id]*list.Element` plus `container/list` LRU, guarded by a
   mutex. `Put` replaces and then evicts from the back while over `-max-total`
-  or `-max-entries`; it never evicts the entry just written. `Get` also
-  counts as use.
+  or `-max-entries`; it never evicts the entry just written. Full reads refresh recency. Metadata reads return a slice without
+  refreshing recency. Expiration is checked under the same mutex on read,
+  under capacity pressure and in an optional once-per-minute sweep.
 - `handler.go`: routes using Go 1.22 method patterns (which produce 405
   automatically), the `X-Net-Clipboard` marker on every response, ID
   validation, body size limit, and request logging. An oversized body is

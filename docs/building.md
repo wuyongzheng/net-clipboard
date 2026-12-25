@@ -105,13 +105,13 @@ seconds.
 
 ## What the tests cover
 
-- `server/server_test.go`: LRU eviction, replacement, entry limit, HTTP
+- `server/server_test.go`: LRU eviction, replacement, expiry, info framing, entry limit, HTTP
   status codes, size suffix parsing.
 - `client/tests/test_common.h` and `test_linux.cpp` cover Unicode, path
   validation, wire lengths, text conversion, compression, crypto and role locks.
 - `client/tests/e2e.py` uses isolated XDG directories and real client processes.
   It checks type selection, directory merges, permissions, symlinks, overwrite
-  policy, proxy handling and transfers of Chinese filenames and text between
+  policy, metadata sizes, script output, binary streams, proxy handling and transfers of Chinese filenames and text between
   Linux and the Windows test program.
 - `client/tests/test_windows.cpp` (under wine):
   - hex encoding
@@ -144,6 +144,9 @@ covered by automated tests. After changing them, check them by hand:
 3. Paster: open the tray menu and use *Fetch and paste*. It should paste into
    the window that was active before.
 4. Paster: confirm the menu has no *Send* item.
+5. Open *Clipboard info* in both modes. Verify the dialog scrolls and
+   previously staged files can still be pasted after it closes.
+6. Download a large clip and check the tray tooltip percentage.
 
 ## Icons
 

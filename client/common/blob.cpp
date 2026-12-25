@@ -1,7 +1,8 @@
 #include "crypto.h"
 #include <cstring>
+#include "info.h"
+#include "wire.h"
 
-static const char kBlobMagic[4] = {'N', 'C', 'B', '1'};
 static const char kSaltPrefix[] = "net-clipboard/v1/";
 
 bool derive_keys(const std::string& u, const std::string& p, Keys& out, std::string* err) {
@@ -17,37 +18,79 @@ bool derive_keys(const std::string& u, const std::string& p, Keys& out, std::str
     return ok;
 }
 
-static Bytes blob_aad(const Keys& k) {
-    Bytes aad(kBlobMagic, kBlobMagic + 4);
+namespace {
+Bytes section_aad(const Keys& k, char kind) {
+    Bytes aad{'N','C','B','2',static_cast<uint8_t>(kind)};
     aad.insert(aad.end(), k.id.begin(), k.id.end());
     return aad;
 }
 
-bool encrypt_blob(const Keys& k, const Bytes& plaintext, Bytes& blob, std::string* err) {
-    blob.assign(4 + kNonceLen + plaintext.size() + kTagLen, 0);
-    memcpy(blob.data(), kBlobMagic, 4);
-    uint8_t* nonce = blob.data() + 4;
+bool seal(const Keys& k, const Bytes& aad, const Bytes& plain, uint8_t* nonce, std::string* err) {
     if (!random_bytes(nonce, kNonceLen)) {
         if (err) *err = "random generator failed";
         return false;
     }
-    uint8_t* ct = nonce + kNonceLen;
-    return aes_gcm(true, k, blob_aad(k), nonce, plaintext.data(), plaintext.size(), ct, ct + plaintext.size(), err);
+    auto ct = nonce + kNonceLen;
+    return aes_gcm(true, k, aad, nonce, plain.data(), plain.size(), ct, ct + plain.size(), err);
 }
 
-bool decrypt_blob(const Keys& k, const Bytes& blob, Bytes& plaintext, std::string* err) {
-    if (blob.size() < 4 + kNonceLen + kTagLen || memcmp(blob.data(), kBlobMagic, 4) != 0) {
-        if (err) *err = "server returned data that is not a net-clipboard clip (wrong format version?)";
-        return false;
-    }
-    size_t len = blob.size() - 4 - kNonceLen - kTagLen;
-    const uint8_t* nonce = blob.data() + 4;
-    const uint8_t* ct = nonce + kNonceLen;
+bool unseal(const Keys& k, const Bytes& aad, const uint8_t* nonce, size_t size, Bytes& plain, std::string* err) {
+    if (size < kSectionOverhead) return false;
+    const auto ct = nonce + kNonceLen;
+    const size_t len = size - kSectionOverhead;
     Bytes tag(ct + len, ct + len + kTagLen);
-    plaintext.assign(len, 0);
-    if (!aes_gcm(false, k, blob_aad(k), nonce, ct, len, plaintext.data(), tag.data(), err)) {
-        wipe(plaintext);
+    plain.resize(len);
+    if (!aes_gcm(false, k, aad, nonce, ct, len, plain.data(), tag.data(), err)) {
+        wipe(plain);
         return false;
     }
     return true;
+}
+}  // namespace
+
+bool encrypt_blob(const Keys& k, const Bytes& metadata, const Bytes& plaintext, Bytes& blob, std::string* err) {
+    if (metadata.empty() || metadata.size() > kMaxInfo || plaintext.size() > kMaxPayload) {
+        if (err) *err = "cannot encode clip metadata or payload";
+        return false;
+    }
+    wire::Writer header;
+    header.raw("NCB2", 4);
+    size_t n = metadata.size() + kSectionOverhead;
+    header.u32(static_cast<uint32_t>(n));
+    blob = std::move(header.b);
+    blob.resize(8 + n + plaintext.size() + kSectionOverhead);
+    auto section = blob.data() + 8;
+    if (!seal(k, section_aad(k, 'M'), metadata, section, err)) return false;
+    auto aad = section_aad(k, 'P');
+    aad.insert(aad.end(), section, section + n);
+    return seal(k, aad, plaintext, section + n, err);
+}
+
+bool decrypt_info(const Keys& k, const Bytes& section, ClipInfo& info, std::string* err) {
+    Bytes plain;
+    if (section.size() > kSectionOverhead && section.size() <= kMaxInfo + kSectionOverhead) {
+        if (!unseal(k, section_aad(k, 'M'), section.data(), section.size(), plain, err)) return false;
+        if (parse_info(plain, info)) return true;
+    }
+    if (err) *err = "invalid or incompatible clipboard metadata";
+    return false;
+}
+
+bool decrypt_blob(const Keys& k, const Bytes& blob, Bytes& plaintext, std::string* err) {
+    wipe(plaintext);
+    wire::Reader r(blob);
+    if (r.string_bytes(4) == "NCB2") {
+        uint32_t n = r.u32();
+        if (n > kSectionOverhead && n <= kMaxInfo + kSectionOverhead && r.need(n + kSectionOverhead)) {
+            Bytes section = r.bytes(n);
+            ClipInfo info;
+            if (!decrypt_info(k, section, info, err)) return false;
+            auto aad = section_aad(k, 'P');
+            aad.insert(aad.end(), section.begin(), section.end());
+            if (blob.size() - r.pos == info.packed_size + kSectionOverhead)
+                return unseal(k, aad, blob.data() + r.pos, blob.size() - r.pos, plaintext, err);
+        }
+    }
+    if (err) *err = "invalid or incompatible clip (expected NCB2)";
+    return false;
 }

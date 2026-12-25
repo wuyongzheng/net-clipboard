@@ -9,7 +9,10 @@
 using Bytes = std::vector<uint8_t>;
 enum class Mode { Unset, Copier, Paster };
 constexpr size_t kMaxPayloadRaw = 256u << 20;
-constexpr size_t kMaxPayload = (32u << 20) - 64;  // reserve space for blob overhead
+constexpr size_t kMaxInfo = 384;
+constexpr size_t kSectionOverhead = 12 + 16;  // AES-GCM nonce and tag
+constexpr size_t kMaxBlob = 32u << 20;
+constexpr size_t kMaxPayload = kMaxBlob - 8 - kMaxInfo - 2 * kSectionOverhead;
 constexpr size_t kBodyHeader = 14;   // timestamp, host length, entry count
 constexpr size_t kEntryHeader = 19;  // kind, name length, mtime, attributes, data length
 constexpr char kTextFormat[] = "CF_UNICODETEXT";
