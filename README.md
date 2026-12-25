@@ -22,12 +22,6 @@ The server holds one encrypted clip per account in memory. The latest
 successful upload wins. You can fetch a clip repeatedly, including one you
 sent yourself. Transfers happen only when you request them.
 
-**Upgrading to 0.5.0** — Both mode works with 0.4.0 servers and clients.
-Existing settings keep their original mode. For instructions on switching,
-see the [Windows](docs/windows.md) or [Linux](docs/linux.md) guide.
-From versions before 0.4.0, upgrade the server and clients together and
-copy again.
-
 ## Quick start
 
 Download the appropriate files from [Releases](../../releases/latest).

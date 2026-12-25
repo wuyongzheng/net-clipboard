@@ -7,6 +7,7 @@ agent-private memory store.
 ## Owner's working preferences
 
 - Keep notes and decisions in this file (AGENTS.md), not in agent memory.
+- Keep version-specific upgrade instructions and release notes out of README.md.
 - Commit messages must **not** contain AI co-author lines
   (no `Co-Authored-By:` for agents).
 - Backward compatibility does not matter: change the protocol, blob format,
