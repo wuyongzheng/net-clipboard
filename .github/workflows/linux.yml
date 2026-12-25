@@ -30,7 +30,8 @@ jobs:
       - name: Build and test native client
         run: |
           make -j2 check-cli
-          make e2e-cli
+          # The temporary test server doesn't need Git metadata from the mounted checkout.
+          GOFLAGS=-buildvcs=false make e2e-cli
           readelf -d build/net-clipboard | grep NEEDED
           strip -o net-clipboard-linux-${{ matrix.arch }} build/net-clipboard
       - uses: actions/upload-artifact@v4
