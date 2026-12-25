@@ -1,11 +1,18 @@
 #include "compress.h"
+#include <algorithm>
 #include <zstd.h>
 
-bool zstd_compress(const Bytes& in, Bytes& out) {
-    out.resize(ZSTD_compressBound(in.size()));
-    size_t n = ZSTD_compress(out.data(), out.size(), in.data(), in.size(), 3);
-    if (ZSTD_isError(n)) return false;
-    out.resize(n);
+bool append_zstd(const uint8_t* in, size_t size, Bytes& out) {
+    const size_t offset = out.size();
+    if (offset >= kMaxPayload) return false;
+    const size_t limit = std::min(size, kMaxPayload - offset);
+    out.resize(offset + limit);
+    size_t n = ZSTD_compress(out.data() + offset, limit, in, size, 3);
+    if (ZSTD_isError(n)) {
+        out.resize(offset);
+        return false;
+    }
+    out.resize(offset + n);
     return true;
 }
 

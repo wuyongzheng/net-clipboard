@@ -1,13 +1,13 @@
 #pragma once
-#include "text.h"
-#include "payload.h"
-#include <cassert>
-#include "info.h"
-#include "crypto.h"
 #include <algorithm>
+#include <cassert>
 
-// Same protocol assertions under native Linux, MinGW and MSVC.
-inline void test_common() {
+#include "clipboard_formats.h"
+#include "info.h"
+#include "text.h"
+#include "transfer.h"
+
+inline void test_paths_and_payload() {
     std::string name = "资料/中文演示📊.pptx";
     assert(valid_relative_path(name, nullptr));
     assert(valid_relative_path(std::string(253, 'x') + "📊", nullptr));
@@ -29,15 +29,23 @@ inline void test_common() {
     assert(raw.size() == 9 + 14 + 19 + name.size() + 4096);
     assert(raw[24] == name.size() && raw[25] == 0);
     assert(parse_payload(raw, q) && q.entries[0].name == name);
+    Bytes unknown = raw;
+    unknown[23] = 255;  // Unknown kind. Skip its data, still validate the length.
+    assert(parse_payload(unknown, q) && q.entries.empty());
+    unknown.pop_back();
+    assert(!parse_payload(unknown, q));
     raw[26] = 0xff;
     assert(!parse_payload(raw, q));
     Bytes packed = serialize_payload(p);
-    assert(packed[4] == 1 && parse_payload(packed, q) && q.entries[0].name == name);
+    assert(packed.size() > 9 && packed[4] == 1 && parse_payload(packed, q) && q.entries[0].name == name);
     packed.push_back(0);
     assert(!parse_payload(packed, q));
     p.entries[0].name = long_path + "x";
     assert(serialize_payload(p).empty());
+}
 
+inline void test_preview() {
+    const std::string name = "资料/中文演示📊.pptx";
     Payload preview;
     preview.host = std::string(63, 'a') + "中";
     preview.entries.push_back({EntryKind::Directory, "资料", {}});
@@ -58,8 +66,11 @@ inline void test_common() {
     assert(!parse_info(Bytes(kMaxInfo + 1), info));
     preview.host = "host\n\x1b";
     assert(parse_info(serialize_info(preview, 150), info) && info.host == "host??");
+}
 
-    Payload stream;
+inline void test_byte_string() {
+    Payload stream, q;
+    ClipInfo info;
     stream.entries.push_back({EntryKind::ByteString, "", {0, 255, 13, 10}});
     auto wire = serialize_payload(stream);
     assert(parse_payload(wire, q) && q.entries.size() == 1 && !q.has_files());
@@ -79,7 +90,10 @@ inline void test_common() {
     assert(!decrypt_blob(keys, blob, opened, &err));  // sections from different uploads
     stream.entries.push_back({EntryKind::File, "a", {}});
     assert(serialize_payload(stream).empty());
+    assert(!encode_clip(keys, stream, blob, &err) && blob.empty());
+}
 
+inline void test_text_conversion() {
     Bytes data;
     std::string s;
     assert(encode_text("中\n📊", data));
@@ -91,4 +105,96 @@ inline void test_common() {
     assert(!decode_text({0, 0xd8, 0, 0}, s));
     assert(!decode_text({0, 0, 1, 0}, s));
     assert(!decode_text({1, 0}, s));
+}
+
+// Fixed recordings from the pre-refactor v0.4.0 Linux encoder, using test-only
+// keys. Compare stored bytes exactly. Zstd output may vary by library version.
+inline void test_wire_fixtures() {
+    Bytes blob, stored, compressed;
+    assert(hex_decode(
+        "4e4342325a000000068f48dddccc05322ddeac3c7d113fe16a1c08e91557dc52"
+        "39f0e1006513d94558a5379ba612ef9fbf17fdea1d2dfcbb0ed45ab18167cb85"
+        "da9fc4771b37eaa9d124ba4855872def47ffb44511dadec3195c285a06332264"
+        "c30f05009096b172356f0658313fcce956dc239ad841f1bea2967228212707ab"
+        "5bc954afd91251b479c1354fb39213e35891315932dbe4adeda2ffad51a4098d"
+        "d700e26ed7cf97a8050206608db12275d773386163c33839", blob));
+    assert(hex_decode(
+        "4e43503500310000007b68e5cf8b0100000200706301000000020a00e4b8ade6"
+        "96872e7478747b00000000000000010000000400000000ff0d0a", stored));
+    assert(hex_decode(
+        "4e435035012308000028b52ffd602307fd0000b07b68e5cf8b01000002007063"
+        "010000000400080000780200fc839f904118", compressed));
+
+    Keys keys{Bytes(32, 1), Bytes(32, 2)};
+    std::string err;
+    ClipInfo info;
+    const Bytes metadata(blob.begin() + 8, blob.begin() + 98);
+    assert(decrypt_info(keys, metadata, info, &err));
+    assert(info.revision == "9ecd1cd82436c165ea16155119473f66" && info.created_ms == 1700000000123);
+    assert(info.host == "pc" && info.files == 1 && info.original_size == 4 && info.packed_size == stored.size());
+    assert(info.names.size() == 1 && info.names.front().name == "中文.txt");
+
+    Payload p;
+    assert(decode_clip(keys, blob, p, &err));
+    assert(serialize_payload(p, false) == stored);
+    assert(p.entries.size() == 1 && p.entries[0].name == info.names.front().name);
+    assert(p.entries[0].mtime == 123 && p.entries[0].attrs == 1);
+    assert(p.entries[0].data == Bytes({0, 255, 13, 10}));
+    assert(parse_payload(compressed, p) && p.entries.size() == 1);
+    assert(p.entries[0].kind == EntryKind::ByteString && p.entries[0].data == Bytes(2048, 'x'));
+
+    for (size_t n = 0; n < blob.size(); ++n)
+        assert(!decode_clip(keys, Bytes(blob.begin(), blob.begin() + n), p, &err));
+    assert(p.entries.size() == 1 && p.entries[0].data == Bytes(2048, 'x'));
+
+    // An authenticated envelope can still carry an incomplete NCP5 entry.
+    stored.pop_back();
+    --stored[5];  // Update the raw body size, leaving the entry length unchanged.
+    assert(encrypt_blob(keys, serialize_info(p, stored.size()), stored, blob, &err));
+    assert(!decode_clip(keys, blob, p, &err));
+    assert(p.entries.size() == 1 && p.entries[0].data == Bytes(2048, 'x'));
+}
+
+inline void test_format_metadata() {
+    Payload p;
+    for (uint8_t id = 1; id <= 9; ++id) {
+        auto spec = find_format(id);
+        assert(spec && find_format(spec->name) == spec);
+        p.entries.push_back({EntryKind::ClipboardFormat, spec->name, Bytes(id, 1)});
+    }
+    assert(!find_format(kByteStringId) && !find_format("Embed Source"));
+    ClipInfo info;
+    assert(parse_info(serialize_info(p, 100), info) && info.formats.size() == 9);
+    for (size_t i = 0; i < info.formats.size(); ++i) {
+        const auto& format = info.formats[i];
+        assert(format.id == i + 1 && format.size == i + 1);
+        assert(std::string(format.label()) == find_format(format.id)->label);
+    }
+
+    // Equal priority drops the last format first. Files always survive.
+    p.entries = {{EntryKind::ClipboardFormat, "HTML Format", {1}},
+                 {EntryKind::ClipboardFormat, "Rich Text Format", {2}},
+                 {EntryKind::File, "a", {3}}};
+    Payload smaller = p;
+    smaller.entries.erase(smaller.entries.begin() + 1);
+    Bytes packed;
+    std::vector<std::string> dropped;
+    size_t limit = serialize_payload(smaller).size();
+    assert(!fit_payload(p, limit, packed, nullptr) && p.entries.size() == 3);
+    assert(fit_payload(p, limit, packed, &dropped));
+    assert(dropped.size() == 1 && dropped[0] == "Rich Text Format");
+    assert(parse_info(serialize_info(p, packed.size()), info));
+    assert(info.files == 1 && info.formats.size() == 1 && info.formats[0].id == 6);
+    assert(!fit_payload(p, 1, packed, &dropped));
+    assert(p.entries.size() == 1 && p.entries[0].kind == EntryKind::File);
+}
+
+// Same protocol assertions under native Linux, MinGW and MSVC.
+inline void test_common() {
+    test_paths_and_payload();
+    test_preview();
+    test_byte_string();
+    test_text_conversion();
+    test_wire_fixtures();
+    test_format_metadata();
 }

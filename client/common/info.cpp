@@ -4,37 +4,14 @@
 #include <ctime>
 
 #include "crypto.h"
+#include "clipboard_formats.h"
 #include "text.h"
 #include "wire.h"
 
 namespace {
-// The index is the permanent NCM1 format ID. Keep it independent of Windows
-// format numbers (registered at runtime) and clipboard preference order.
-struct FormatName { const char* wire; const char* label; };
-constexpr FormatName formats[] = {
-    {"", ""},
-    {kTextFormat, "Plain text"},
-    {"PowerPoint 14.0 Slides Package", "PowerPoint slides"},
-    {"Art::GVML ClipFormat", "Office shapes"},
-    {"Biff12", "Excel Biff12"},
-    {"Rich Text Format", "Rich text"},
-    {"HTML Format", "HTML"},
-    {"PNG", "PNG"},
-    {"XML Spreadsheet", "XML Spreadsheet"},
-    {"CF_ENHMETAFILE", "Enhanced metafile"},
-    {"", "Byte string"},
-};
-constexpr uint8_t byte_string = 10;
 constexpr size_t name_budget = 200;
 
 bool control(unsigned char c) { return c < 32 || c == 127; }
-
-uint8_t format_id(const Entry& e) {
-    if (e.kind == EntryKind::ByteString) return byte_string;
-    for (uint8_t i = 1; i < byte_string; ++i)
-        if (e.name == formats[i].wire) return i;
-    return 0;
-}
 
 std::string local_date(uint64_t seconds) {
     time_t t = static_cast<time_t>(seconds);
@@ -46,11 +23,15 @@ std::string local_date(uint64_t seconds) {
 }
 }  // namespace
 
-const char* ClipInfo::Format::label() const { return ::formats[id].label; }
+const char* ClipInfo::Format::label() const {
+    if (id == kByteStringId) return "Byte string";
+    const auto* spec = find_format(id);
+    return spec ? spec->label : "Unknown";
+}
 
 bool ClipInfo::has_string() const {
     for (const auto& f : formats)
-        if (f.id == 1 || f.id == byte_string) return true;
+        if (f.id == kTextId || f.id == kByteStringId) return true;
     return false;
 }
 
@@ -79,11 +60,16 @@ Bytes serialize_info(const Payload& p, size_t packed_size) {
     wire::Writer types, names;
     uint8_t count = 0;
     std::vector<std::string> seen;  // bounded by the preview budget
-    bool included[byte_string + 1]{};
+    bool included[256]{};
     for (const auto& e : p.entries) {
         if (!e.is_path()) {
-            uint8_t id = format_id(e);
-            if (!id || included[id]) continue;
+            uint8_t id = kByteStringId;
+            if (e.kind == EntryKind::ClipboardFormat) {
+                const auto* spec = find_format(e.name);
+                if (!spec) continue;
+                id = spec->id;
+            }
+            if (included[id]) continue;
             included[id] = true;
             types.u8(id);
             types.u32(static_cast<uint32_t>(e.data.size()));
@@ -138,11 +124,11 @@ bool parse_info(const Bytes& in, ClipInfo& info) {
     if (!r.ok || flags > 1 || m.host.size() > 64 || !valid_utf8(m.host) ||
         std::any_of(m.host.begin(), m.host.end(), control) || m.original_size > kMaxPayloadRaw ||
         m.packed_size > kMaxPayload) return false;
-    bool seen[byte_string + 1]{};
+    bool seen[256]{};
     unsigned n = r.u8();
     for (unsigned i = 0; i < n; ++i) {
         uint8_t id = r.u8();
-        if (!id || id > byte_string || seen[id]) return false;
+        if (seen[id] || (id != kByteStringId && !find_format(id))) return false;
         seen[id] = true;
         m.formats.push_back({id, r.u32()});
     }

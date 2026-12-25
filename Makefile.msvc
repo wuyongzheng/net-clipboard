@@ -31,8 +31,8 @@ LIBS     = bcrypt.lib crypt32.lib wininet.lib ole32.lib oleaut32.lib uuid.lib wi
 
 CORE_OBJS = $(OBJ)\util_win.obj $(OBJ)\info.obj $(OBJ)\blob.obj $(OBJ)\text.obj $(OBJ)\zstd.obj \
             $(OBJ)\util.obj $(OBJ)\log.obj $(OBJ)\crypto.obj $(OBJ)\payload.obj $(OBJ)\compress.obj \
-            $(OBJ)\formats.obj $(OBJ)\image.obj $(OBJ)\clipboard.obj $(OBJ)\files.obj $(OBJ)\net.obj \
-            $(OBJ)\config.obj $(OBJ)\hotkey.obj
+            $(OBJ)\clipboard_formats.obj $(OBJ)\transfer.obj $(OBJ)\image.obj $(OBJ)\clipboard.obj \
+            $(OBJ)\files.obj $(OBJ)\net.obj $(OBJ)\config.obj $(OBJ)\hotkey.obj $(OBJ)\jobs.obj
 APP_OBJS  = $(CORE_OBJS) $(OBJ)\paste.obj $(OBJ)\settings.obj $(OBJ)\main.obj
 TEST_OBJS = $(CORE_OBJS) $(OBJ)\test_windows.obj
 

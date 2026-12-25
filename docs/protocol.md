@@ -155,7 +155,7 @@ content as a whole or fails.
 ## Clipboard formats
 
 Entries are in the source clipboard's order, which is its order of
-preference. Only these formats are transferred (`client/windows/formats.cpp`):
+preference. Only these formats are transferred (`client/common/clipboard_formats.cpp`):
 
 | name | priority | data |
 |---|---|---|

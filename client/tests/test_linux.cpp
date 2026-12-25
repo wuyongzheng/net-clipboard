@@ -3,8 +3,23 @@
 #include <iostream>
 #include <stdexcept>
 
+static void test_info_output() {
+    ClipInfo m;
+    m.host = "a\"b\\c";
+    m.formats = {{1, 12}, {7, 0}};
+    assert(format_info(m, false, "formats") == "Plain text\nPNG\n");
+    assert(format_info(m, false, "format_sizes") == "12\n0\n");
+    assert(format_info(m, false, "names").empty());
+    assert(format_info(m, false, "expires") == "0\n");
+    auto json = format_info(m, true, "");
+    assert(json.find(R"("host":"a\"b\\c")") != std::string::npos);
+    assert(json.find(R"("formats":["Plain text","PNG"])") != std::string::npos);
+    assert(json.find(R"("format_sizes":[12,0])") != std::string::npos);
+}
+
 int main() {
     test_common();
+    test_info_output();
     Keys k;
     std::string err;
     assert(derive_keys("alice", "pässword", k, &err));

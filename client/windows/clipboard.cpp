@@ -5,7 +5,7 @@
 
 #include <cstring>
 
-#include "formats.h"
+#include "clipboard_formats.h"
 #include "text.h"
 #include "image.h"
 #include "log.h"
@@ -29,8 +29,8 @@ std::string format_name(UINT f) {
         {CF_PENDATA, "CF_PENDATA"},
         {CF_RIFF, "CF_RIFF"},
         {CF_WAVE, "CF_WAVE"},
-        {CF_UNICODETEXT, "CF_UNICODETEXT"},
-        {CF_ENHMETAFILE, "CF_ENHMETAFILE"},
+        {CF_UNICODETEXT, kTextFormat},
+        {CF_ENHMETAFILE, kEmfFormat},
         {CF_HDROP, "CF_HDROP"},
         {CF_LOCALE, "CF_LOCALE"},
         {CF_DIBV5, "CF_DIBV5"},
@@ -44,7 +44,9 @@ std::string format_name(UINT f) {
 }
 
 UINT format_id(const FormatSpec& s) {
-    return s.predefined ? s.predefined : RegisterClipboardFormatW(from_utf8(s.name).c_str());
+    if (s.kind == FormatKind::UnicodeText) return CF_UNICODETEXT;
+    if (s.kind == FormatKind::Emf) return CF_ENHMETAFILE;
+    return RegisterClipboardFormatW(from_utf8(s.name).c_str());
 }
 
 // OpenClipboard fails while another program has it open; retry briefly.
@@ -127,7 +129,7 @@ bool read_clipboard(HWND owner, Payload& out, std::string* seen, std::string* er
     for (UINT f : formats) {
         std::string n = format_name(f);
         if (seen) *seen += (seen->empty() ? "" : ", ") + n;
-        has_png = has_png || n == "PNG";
+        has_png = has_png || n == kPngFormat;
     }
 
     // Formats are read in the source's order, which is its order of preference.
@@ -149,7 +151,7 @@ bool read_clipboard(HWND owner, Payload& out, std::string* seen, std::string* er
                 log_error("cannot convert CF_DIB (%s) to PNG: %s", format_size(dib.size()).c_str(), ierr.c_str());
                 continue;
             }
-            e.name = "PNG";
+            e.name = kPngFormat;
         } else {
             e.name = spec->name;
             switch (spec->kind) {
@@ -177,7 +179,7 @@ bool read_clipboard(HWND owner, Payload& out, std::string* seen, std::string* er
         }
         log_info("read \"%s\"%s: %s in %lu ms", n.c_str(), dib_as_png ? " as PNG" : "",
                  format_size(e.data.size()).c_str(), (unsigned long)ms);
-        if (e.name == "PNG") have_image = true;
+        if (e.name == kPngFormat) have_image = true;
         out.entries.push_back(std::move(e));
     }
     CloseClipboard();
@@ -275,4 +277,34 @@ bool prepare_clipboard(Payload& p, std::string* err) {
         e.data = std::move(text);
     }
     return true;
+}
+
+static std::string count_of(size_t n, const char* one, const char* many) {
+    return std::to_string(n) + " " + (n == 1 ? one : many);
+}
+
+std::string describe(const Payload& payload) {
+    std::string s, first_file;
+    size_t files = 0, dirs = 0;
+    for (const auto& e : payload.entries) {
+        if (e.kind == EntryKind::File) {
+            if (files++ == 0) first_file = e.name.substr(e.name.rfind('/') + 1);
+            continue;
+        }
+        if (e.kind == EntryKind::Directory) {
+            dirs++;
+            continue;
+        }
+        if (!s.empty()) s += ", ";
+        const FormatSpec* f = find_format(e.name);
+        s += f ? f->friendly : e.name;
+    }
+    std::string f;
+    if (files == 1 && dirs == 0)
+        f = "\"" + first_file + "\"";
+    else if (files || dirs)
+        f = count_of(files, "file", "files") + (dirs ? ", " + count_of(dirs, "folder", "folders") : "");
+    if (!f.empty()) s = s.empty() ? f : f + ", " + s;
+    if (s.empty()) s = "nothing";
+    return s + " (" + format_size(payload.data_size()) + ")";
 }

@@ -23,8 +23,9 @@
 #include "clipboard.h"
 #include "compress.h"
 #include "files.h"
-#include "formats.h"
+#include "clipboard_formats.h"
 #include "test_common.h"
+#include "jobs.h"
 
 static int g_failed = 0, g_checks = 0;
 
@@ -143,7 +144,7 @@ static void test_compress() {
     Bytes in;
     for (int i = 0; i < 100000; i++) in.push_back((uint8_t)"<td>cell</td>\r\n"[i % 15]);
     Bytes packed, back;
-    CHECK(zstd_compress(in, packed));
+    CHECK(append_zstd(in.data(), in.size(), packed));
     CHECK(zstd_decompress(packed.data(), packed.size(), in.size(), back) && back == in);
     CHECK(packed.size() < in.size());
     CHECK(!zstd_decompress(packed.data(), packed.size(), in.size() - 1, back));
@@ -580,6 +581,11 @@ static void test_upload_guard() {
     net_lock_mode(Mode::Paster);
     net_lock_mode(Mode::Copier);  // must be ignored
     CHECK(net_locked_mode() == Mode::Paster);
+    Job job{};
+    job.action = Action::Send;
+    bool started = false;
+    run_job(&job, [&](const std::string&) { started = true; });
+    CHECK(!started && !job.ok && job.err.find("refused") != std::string::npos);
     std::string err;
     ProxyOptions direct;
     direct.mode = ProxyMode::None;
@@ -623,14 +629,13 @@ static void e2e_round_trip(const ProxyOptions& proxy, const std::wstring& server
     random_bytes(rnd.data(), rnd.size());
     CHECK(derive_keys(L"e2e-" + from_utf8(hex_encode(rnd)), L"secret", k, &err));
     std::wstring url = clip_url(server, k.id);
-    Bytes blob, got, plain;
+    Bytes blob, got;
     CHECK(net_get_clip(proxy, url, got, &err) == NetStatus::NotFound);
     Payload p;
     p.created_unix_ms = now_unix_ms();
     p.host = "e2e";
     p.entries.push_back({EntryKind::ClipboardFormat, "CF_UNICODETEXT", Bytes{'o', 0, 'k', 0, 0, 0}});
-    plain = serialize_payload(p);
-    CHECK(encrypt_blob(k, serialize_info(p, plain.size()), plain, blob, &err));
+    CHECK(encode_clip(k, p, blob, &err));
     bool ok = net_put_clip(proxy, url, blob, &err) == NetStatus::Ok;
     if (!ok) printf("put: %s\n", err.c_str());
     CHECK(ok);
@@ -647,7 +652,7 @@ static void e2e_round_trip(const ProxyOptions& proxy, const std::wstring& server
     CHECK(ok && got == blob);
     CHECK(calls >= 1 && last_total == blob.size());
     Payload q;
-    CHECK(decrypt_blob(k, got, plain, &err) && parse_payload(plain, q) && q.entries.size() == 1 &&
+    CHECK(decode_clip(k, got, q, &err) && q.entries.size() == 1 &&
           q.entries[0].data == p.entries[0].data);
 }
 
@@ -696,7 +701,7 @@ static void interop(const std::wstring& op, const std::wstring& addr) {
     Keys keys;
     CHECK(derive_keys(L"测试用户", L"pässword", keys, &err));
     auto url = clip_url(L"http://" + addr, keys.id);
-    Bytes blob, plain, data(100000, 0xab);
+    Bytes blob, data(100000, 0xab);
     Payload p;
     std::wstring root = temp_dir(L"nc-test-interop\\");
     clean_staging(root);
@@ -709,12 +714,11 @@ static void interop(const std::wstring& op, const std::wstring& addr) {
         const wchar_t msg[] = L"你好\r\n📊";
         auto bytes = reinterpret_cast<const uint8_t*>(msg);
         p.entries.push_back({EntryKind::ClipboardFormat, kTextFormat, Bytes(bytes, bytes + sizeof msg)});
-        plain = serialize_payload(p);
-        CHECK(encrypt_blob(keys, serialize_info(p, plain.size()), plain, blob, &err));
+        CHECK(encode_clip(keys, p, blob, &err));
         CHECK(net_put_clip(direct, url, blob, &err) == NetStatus::Ok);
     } else {
         CHECK(net_get_clip(direct, url, blob, &err) == NetStatus::Ok);
-        CHECK(decrypt_blob(keys, blob, plain, &err) && parse_payload(plain, p));
+        CHECK(decode_clip(keys, blob, p, &err));
         ClipInfo info;
         CHECK(net_get_info(direct, url, keys, info, &err) == NetStatus::Ok);
         CHECK(info.expires > 0);

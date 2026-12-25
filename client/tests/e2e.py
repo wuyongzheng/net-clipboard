@@ -2,7 +2,7 @@
 import json
 import re
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import socket
 import stat
 import subprocess
@@ -11,7 +11,7 @@ import tempfile
 import time
 from contextlib import ExitStack
 
-build = Path("build").resolve()
+build = Path(os.environ.get("BUILD_DIR", "build")).resolve()
 addr = "127.0.0.1:" + sys.argv[1]
 intercept = "127.0.0.1:" + sys.argv[2]
 wine = sys.argv[3] if len(sys.argv) > 3 else None
@@ -32,11 +32,13 @@ def start(stack, cmd, address, log):
     raise RuntimeError("test server did not start")
 
 
-def cli(role, *args, data=b"", error=None, extra=None, cwd=None, status=None, info_size=False):
+def cli(role, *args, data=b"", error=None, extra=None, cwd=None, status=None, info_size=False,
+        stdout=subprocess.PIPE):
     settings = dict(env, XDG_CONFIG_HOME=str(root / role))
     settings.update(extra or {})
-    p = subprocess.run([build / "net-clipboard", *args], input=data, capture_output=True,
+    p = subprocess.run([build / "net-clipboard", *args], input=data, stdout=stdout, stderr=subprocess.PIPE,
                        cwd=cwd or root, env=settings, timeout=30)
+    assert b"Sanitizer" not in p.stderr and b"runtime error:" not in p.stderr, p.stderr
     assert (p.returncode != 0) == bool(error), (args[0], p.returncode, p.stderr)
     assert b"p\xc3\xa4ssword" not in p.stderr
     if status is not None:
@@ -76,6 +78,26 @@ with ExitStack() as stack:
     cli("paster", "info", "--json", error=b"no clip", status=3)
     cli("paster", "i", "-f", "unknown", error=b"valid field", status=2)
     cli("paster", "info", "--json", "-f", "files", error=b"Usage", status=2)
+    for args in (("cf",), ("ps", "x"), ("cs", "a", "b"), ("pf", "a", "b"),
+                 ("ps", "--json"), ("i", "--force"), ("pf", "--field", "files")):
+        cli("paster", *args, error=b"Usage", status=2)
+    cli("copier", "cs", "--", "-f")
+    assert cli("paster", "ps") == b"-f"
+    assert cli("paster", "i", "-f", "names") == b""
+    # A disk-full write through shell redirection must fail even with buffered stdout.
+    with open("/dev/full", "wb") as full:
+        cli("paster", "ps", stdout=full, error=b"write to stdout failed", status=1)
+
+    # A server disconnects before the announced Content-Length. Neither stdout
+    # nor a forced extraction should see any partial data.
+    cli("partial", "init", data=f"paster\nhttp://{intercept}/partial\ntest\ntest\n".encode())
+    intact = root / "intact"
+    intact.mkdir()
+    (intact / "keep").write_bytes(b"original")
+    for args in (("ps",), ("pf", "-f", intact), ("i", "--json")):
+        cli("partial", *args, error=b"net-clipboard:", status=1)
+    assert list(intact.iterdir()) == [intact / "keep"]
+    assert (intact / "keep").read_bytes() == b"original"
     prev = None
     for raw in (b"", b"a\rb\r\nc\n", bytes(range(256)), b"\0" + os.urandom((1 << 20) - 1)):
         cli("copier", "cs", data=raw)
@@ -118,6 +140,7 @@ with ExitStack() as stack:
     cli("paster", "ps", error=b"no plain text", status=4)
     meta = json.loads(cli("paster", "info", "--json"))
     assert meta["files"] == 2 and meta["directories"] == 2 and meta["names"] == ["资料", "empty"]
+    assert cli("paster", "info", "-f", "format_sizes") == b""
     assert cli("paster", "info", "-f", "names") == "资料\nempty\n".encode()
     assert "资料/".encode() in cli("copier", "i")
     if wine:
@@ -149,5 +172,5 @@ with ExitStack() as stack:
         output.unlink()
         cli("paster", "paste", cwd=dest)
         assert output.read_bytes() == data
-        windows("--e2e", addr, r"build\e2e-client.log", intercept)
+        windows("--e2e", addr, str(PureWindowsPath(os.path.relpath(build / "e2e-client.log"))), intercept)
     print("End-to-end tests passed", "(including Windows)" if wine else "(Linux)")

@@ -43,6 +43,18 @@ and libzstd.so.1. Compatibility depends on the architecture and shared
 library ABIs. Build locally on systems with different ABIs or older runtimes.
 Use `readelf -d build/net-clipboard` to inspect dependencies.
 
+### Linux sanitizer checks
+
+Run `make check-sanitize` with a compiler and runtimes supporting
+AddressSanitizer and UndefinedBehaviorSanitizer. This runs the shared and
+Linux unit tests, followed by the CLI end-to-end tests against a local Go
+server and Python test server. It requires the usual CLI development
+packages, Go and Python 3. No Wine or Windows compiler is needed.
+
+The target builds a separate CLI in `build/sanitize/` with debug symbols
+and frame pointers. A sanitizer finding fails the tests. Normal builds
+and release artifacts use their usual flags and paths.
+
 ## MinGW-w64 (GNU make)
 
 Requirements:
@@ -64,6 +76,7 @@ make check-cli  native Linux and common unit tests
 make check      both clients' unit tests plus version check and Go vet/test
 make e2e-cli    Linux round trips against a local server and proxy simulator
 make e2e        also run Windows and cross-platform round trips under Wine
+make check-sanitize   Linux unit and end-to-end tests with ASan and UBSan
 make dist       local release files and checksums in build/dist/
 make clean
 ```
@@ -109,10 +122,14 @@ seconds.
   status codes, size suffix parsing.
 - `client/tests/test_common.h` and `test_linux.cpp` cover Unicode, path
   validation, wire lengths, text conversion, compression, crypto and role locks.
+  Linux, MinGW and MSVC read the same fixed encrypted and compressed
+  fixtures. The tests check stored bytes, metadata, format selection
+  and rejection of truncated clips.
 - `client/tests/e2e.py` uses isolated XDG directories and real client processes.
   It checks type selection, directory merges, permissions, symlinks, overwrite
-  policy, metadata sizes, script output, binary streams, proxy handling and transfers of Chinese filenames and text between
-  Linux and the Windows test program.
+  policy, metadata sizes, script output, binary streams, proxy handling,
+  short downloads, failed writes to `/dev/full` and transfers of Chinese
+  filenames and text between Linux and the Windows test program.
 - `client/tests/test_windows.cpp` (under wine):
   - hex encoding
   - PBKDF2 and HMAC known-answer vectors
@@ -179,6 +196,7 @@ Local `make dist` packages the host CLI and both Linux servers plus the Windows
 client. With `CLIENT_DIR=path` it instead collects both prebuilt Linux clients
 from that directory, as the release workflow does.
 
-CI builds the Windows client with MinGW and MSVC, runs Windows tests with
-MSVC, tests both native Linux clients and the server, and checks versions.
-The full cross-platform Wine suite runs locally.
+CI builds the Windows client with MinGW and MSVC, runs Windows unit tests
+with MSVC, tests both native Linux clients and checks versions. The amd64
+Linux job also runs the Go race detector, Windows and Linux transfers under
+Wine, and `make check-sanitize` for the native CLI.

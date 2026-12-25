@@ -1,5 +1,5 @@
 // Reading and writing the Windows clipboard as payload entries. Only the
-// formats allow-listed in formats.cpp are transferred (CF_DIB is converted
+// formats allow-listed in clipboard_formats.cpp are transferred (CF_DIB is converted
 // to PNG). Files are handled by files.h. Must be called on a thread with COM
 // initialized (for image conversion).
 #pragma once
@@ -22,3 +22,6 @@ bool write_clipboard(HWND owner, const Payload& p, const std::vector<std::wstrin
 
 // Convert an unnamed byte string only when Windows can represent it as text.
 bool prepare_clipboard(Payload& p, std::string* err);
+
+// Short description for tray notifications.
+std::string describe(const Payload& payload);

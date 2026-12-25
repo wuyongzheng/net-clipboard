@@ -19,23 +19,23 @@ CC_WIN  ?= $(subst g++,gcc,$(CXX))
 CXX_LINUX ?= g++
 PKG_CONFIG ?= pkg-config
 PACKAGES = libcurl libcrypto libzstd
-COMMON = util info blob payload compress text
+COMMON = util info blob payload compress text clipboard_formats transfer
 FLAGS = -std=c++17 -O2 -Wall -Wextra -MMD -MP -Iclient/common
 WINFLAGS = $(FLAGS) -Iclient/windows -Ithird_party/zstd -municode -DUNICODE -D_UNICODE \
            -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00
-LINFLAGS = $(FLAGS) -Iclient/linux $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
+LINFLAGS = $(FLAGS) $(SANITIZE) -Iclient/linux $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
 LDFLAGS  = -static -municode -s
 LIBS     = -lbcrypt -lcrypt32 -lwininet -lole32 -loleaut32 -luuid -lwindowscodecs \
            -lshell32 -lcomctl32 -luser32 -lgdi32
 
-CORE = $(COMMON) util_win log crypto formats image clipboard files net config hotkey zstd
+CORE = $(COMMON) util_win log crypto image clipboard files net config hotkey zstd jobs
 APP   = $(CORE) paste settings main
 TESTS = $(CORE)
 
 APP_OBJS  = $(APP:%=$(OBJ)/%.o) $(OBJ)/app.res.o
 TEST_OBJS = $(TESTS:%=$(OBJ)/%.o) $(OBJ)/test_windows.o
 
-.PHONY: all client server tests check check-cli check-deps cli e2e e2e-cli clean version version-check dist
+.PHONY: all client server tests check check-cli check-sanitize check-deps cli e2e e2e-cli clean version version-check dist
 
 all: client server cli
 
@@ -78,13 +78,19 @@ $(LIN)/test_linux.o: client/tests/test_linux.cpp | $(LIN) check-deps
 	$(CXX_LINUX) $(LINFLAGS) -c -o $@ $<
 
 $(BUILD)/net-clipboard: $(LINOBJS) $(LIN)/main.o
-	$(CXX_LINUX) -o $@ $^ $(shell $(PKG_CONFIG) --libs $(PACKAGES))
+	$(CXX_LINUX) $(SANITIZE) -o $@ $^ $(shell $(PKG_CONFIG) --libs $(PACKAGES))
 
 $(LIN)/tests: $(LINOBJS) $(LIN)/test_linux.o
-	$(CXX_LINUX) -o $@ $^ $(shell $(PKG_CONFIG) --libs $(PACKAGES))
+	$(CXX_LINUX) $(SANITIZE) -o $@ $^ $(shell $(PKG_CONFIG) --libs $(PACKAGES))
 
 check-cli: cli $(LIN)/tests
 	$(LIN)/tests
+
+# Keep instrumented objects and binaries out of normal builds and releases.
+check-sanitize:
+	$(MAKE) BUILD=$(BUILD)/sanitize \
+		SANITIZE="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all" \
+		check-cli e2e-cli
 
 $(BUILD)/net-clipboard-server: $(wildcard server/*.go) server/go.mod
 	mkdir -p $(BUILD)
@@ -100,10 +106,10 @@ check: tests version-check check-cli
 E2E_PORT ?= 18080
 E2E_INTERCEPT_PORT ?= 18081
 e2e: tests server cli
-	python3 -I client/tests/e2e.py $(E2E_PORT) $(E2E_INTERCEPT_PORT) $(WINE)
+	BUILD_DIR="$(BUILD)" python3 -I client/tests/e2e.py $(E2E_PORT) $(E2E_INTERCEPT_PORT) $(WINE)
 
 e2e-cli: server cli
-	python3 -I client/tests/e2e.py $(E2E_PORT) $(E2E_INTERCEPT_PORT)
+	BUILD_DIR="$(BUILD)" python3 -I client/tests/e2e.py $(E2E_PORT) $(E2E_INTERCEPT_PORT)
 
 # The version is defined in client/common/version.h; server/main.go must agree.
 VERSION := $(shell sed -n 's/^\#define NC_VERSION "\(.*\)"$$/\1/p' client/common/version.h)

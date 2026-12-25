@@ -33,6 +33,7 @@ make            # Windows + native Linux clients and server
 make cli        # Linux client with system libraries
 make check-cli  # native C++ unit tests
 make e2e-cli    # Linux CLI against local server
+make check-sanitize  # ASan + UBSan Linux unit and end-to-end tests
 make check      # go vet/test + client unit tests under wine
 make e2e        # client <-> server round trip under wine
 make dist       # release files in build/dist (used by the release workflow)
@@ -74,7 +75,7 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
    follows redirects, never automates a proxy's confirmation page, and only
    opens the configured server URL in the browser. Never hard-code anything
    about a particular proxy (addresses, page names).
-6. Clipboard formats are allow-listed in `client/windows/formats.cpp` (see
+6. Clipboard formats are allow-listed in `client/common/clipboard_formats.cpp` (see
    docs/protocol.md). Do not transfer arbitrary formats: handles, OLE
    embedding/link formats and "Internal" app formats do not survive a
    transfer. Files travel as their own entry kinds, not as formats.
@@ -87,6 +88,12 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
    paths and refusing symlinks. Only explicit --force may replace regular files.
 
 ## Decisions log
+
+- 2026-12-25: Keep the shared transfer path small and procedural. Prefer
+  readable code over removing every repetition. Both clients use
+  common/transfer.cpp and a single clipboard format allow-list with stable
+  metadata IDs. Preserve each platform's independent upload guards.
+  CI runs Linux sanitizers, Go race checks and Wine interoperability tests.
 
 - 2026-12-25: v0.4.0 uses NCB2 with separately authenticated NCM1 and
   NCP5 sections, replaced together. Metadata is at most 384 plaintext
@@ -160,7 +167,7 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
   folder" rule. The settings dialog shows the password state as grey hint
   text in the empty field.
 - 2026-12-14: GitHub Actions: CI builds client and server and tests the
-  server (no wine tests in CI). A `v*` tag creates a draft release with the
+  server (Wine added to CI later). A `v*` tag creates a draft release with the
   exe, Linux amd64/arm64 servers and SHA256SUMS. The exe is not signed.
 - 2026-12-11: Status feedback without much complexity: busy tray icon, start
   notification, step text in the tooltip, download byte counts. No upload

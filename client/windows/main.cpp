@@ -13,13 +13,11 @@
 #include "config.h"
 #include "crypto_win.h"
 #include "files.h"
-#include "formats.h"
+#include "jobs.h"
 #include "hotkey.h"
 #include "log.h"
-#include "info.h"
 #include "net.h"
 #include "paste.h"
-#include "payload.h"
 #include "settings.h"
 
 namespace {
@@ -146,135 +144,9 @@ std::string current_status() {
     return s;
 }
 
-enum class Action { Send, Fetch, Info };
-
-struct Job {
-    Action action;
-    ClipInfo info;
-    Keys keys;
-    std::wstring url;
-    ProxyOptions proxy;
-    std::string description;
-    // fetch
-    bool paste = false;
-    HWND target = nullptr;
-    // results
-    bool ok = false;
-    bool intercepted = false;  // a proxy or the network answered instead of the server
-    std::string fail_title;    // notification title on failure; default "Send/Fetch failed"
-    std::string err;
-    Payload payload;
-    std::vector<std::wstring> files;  // fetch: staged top-level files for the clipboard
-    DWORD ms = 0;
-};
-
-std::string host_name() {
-    wchar_t buf[256];
-    DWORD n = 256;
-    return GetComputerNameW(buf, &n) ? to_utf8(std::wstring(buf, n)) : std::string("?");
-}
-
-void run_send(Job* j) {
-    // Paster: there is no upload path. net_put_clip() also refuses.
-    if (net_locked_mode() != Mode::Copier) {
-        j->err = "refused: upload is disabled in this mode";
-        return;
-    }
-    set_status("Reading clipboard");
-    Payload p;
-    std::string seen;
-    if (!read_clipboard(nullptr, p, &seen, &j->err)) return;
-    log_info("clipboard formats: %s", seen.empty() ? "(empty)" : seen.c_str());
-    if (!read_clipboard_files(p, set_status, &j->err)) return;
-    if (p.entries.empty()) {
-        j->fail_title = "Nothing to send";
-        j->err = "The clipboard has no supported content.";
-        return;
-    }
-    p.created_unix_ms = now_unix_ms();
-    p.host = host_name();
-    set_status("Compressing " + format_size(p.data_size()));
-    std::vector<std::string> dropped;
-    uint64_t raw = p.data_size(), files = p.file_size();
-    Bytes plain;
-    bool fits = fit_payload(p, kMaxPayload, plain, &dropped);
-    for (const auto& d : dropped)
-        log_info("dropped \"%s\" to stay within %s", d.c_str(), format_size(kMaxPayload).c_str());
-    if (!fits) {
-        j->fail_title = "Clip too large";
-        j->err = plain.empty() ? "Invalid clip or uncompressed body exceeds 256 MB." :
-                 "The clip is " + format_size(plain.size()) + " after compression" +
-                 (files ? " (files " + format_size(files) + " before)" : std::string()) + "; this PC's limit is " +
-                 format_size(kMaxPayload) + ".";
-        wipe(plain);
-        return;
-    }
-    j->description = describe(p);
-    Bytes metadata = serialize_info(p, plain.size());
-    p.entries.clear();
-    log_info("sending %s; %s of clipboard data packed into %s", j->description.c_str(), format_size(raw).c_str(),
-             format_size(plain.size()).c_str());
-    Bytes blob;
-    if (encrypt_blob(j->keys, metadata, plain, blob, &j->err)) {
-        set_status("Uploading " + format_size(blob.size()));
-        NetStatus st = net_put_clip(j->proxy, j->url, blob, &j->err);
-        j->ok = st == NetStatus::Ok;
-        j->intercepted = st == NetStatus::Intercepted;
-    }
-    wipe(plain);
-}
-
-void run_fetch(Job* j) {
-    set_status("Downloading");
-    Bytes blob, plain;
-    DWORD last = 0;
-    NetStatus st = net_get_clip(j->proxy, j->url, blob, &j->err, [&last](uint64_t done, uint64_t total) {
-        DWORD now = GetTickCount();
-        if (done && now - last < 200) return;
-        last = now;
-        std::string status = "Downloading " + format_size(done);
-        if (total) status += " of " + format_size(total) + " (" + std::to_string(done * 100 / total) + "%)";
-        set_status(status);
-    });
-    j->intercepted = st == NetStatus::Intercepted;
-    if (st != NetStatus::Ok) return;
-    set_status("Decrypting");
-    if (!decrypt_blob(j->keys, blob, plain, &j->err)) return;
-    bool parsed = parse_payload(plain, j->payload);
-    wipe(plain);
-    if (!parsed) {
-        j->err = "clip content is malformed (sent by an incompatible version?)";
-        return;
-    }
-    if (!prepare_clipboard(j->payload, &j->err)) return;
-    j->description = describe(j->payload);
-    if (j->payload.has_files()) set_status("Writing files");
-    j->ok = stage_files(j->payload, staging_root(), &j->files, set_status, &j->err);
-    // The clipboard needs only the formats now.
-    auto& es = j->payload.entries;
-    for (auto& e : es)
-        if (e.kind != EntryKind::ClipboardFormat) Bytes().swap(e.data);
-}
-
 DWORD WINAPI job_thread(LPVOID arg) {
-    Job* j = (Job*)arg;
-    // OLE: virtual files on the clipboard; COM: image conversion.
-    HRESULT hr = OleInitialize(nullptr);
-    DWORD start = GetTickCount();
-    switch (j->action) {
-        case Action::Send: run_send(j); break;
-        case Action::Fetch: run_fetch(j); break;
-        case Action::Info: {
-            set_status("Checking clipboard info");
-            NetStatus st = net_get_info(j->proxy, j->url, j->keys, j->info, &j->err);
-            j->ok = st == NetStatus::Ok;
-            j->intercepted = st == NetStatus::Intercepted;
-            break;
-        }
-    }
-    wipe(j->keys.key);
-    j->ms = GetTickCount() - start;
-    if (SUCCEEDED(hr)) OleUninitialize();
+    auto* j = static_cast<Job*>(arg);
+    run_job(j, set_status);
     PostMessageW(g_hwnd, WM_APP_DONE, 0, (LPARAM)j);
     return 0;
 }
@@ -288,12 +160,12 @@ bool start_job(Action action, bool paste = false, HWND target = nullptr) {
     j->paste = paste;
     j->target = target;
     EnterCriticalSection(&g_status_lock);
-    g_status = j->action == Action::Send ? "Starting" : "Connecting";
+    g_status = action == Action::Send ? "Starting" : "Connecting";
     LeaveCriticalSection(&g_status_lock);
     HANDLE t = CreateThread(nullptr, 0, job_thread, j, 0, nullptr);
     if (!t) {
         log_error("CreateThread failed: %s", win_error_message(GetLastError()).c_str());
-        notify(true, j->action == Action::Send ? "Send failed" : "Fetch failed", "cannot start a thread");
+        notify(true, action == Action::Send ? "Send failed" : "Fetch failed", "cannot start a thread");
         delete j;
         return false;
     }
@@ -301,9 +173,9 @@ bool start_job(Action action, bool paste = false, HWND target = nullptr) {
     g_busy = true;
     // Immediate feedback: busy icon, status tooltip and a notification.
     tray_update(true, current_status());
-    if (j->action == Action::Send)
+    if (action == Action::Send)
         notify(false, "Sending...", "Reading the clipboard and uploading it to the server.", true);
-    else if (j->action == Action::Fetch)
+    else if (action == Action::Fetch)
         notify(false, "Fetching...", "Downloading the clip from the server.", true);
     return true;
 }

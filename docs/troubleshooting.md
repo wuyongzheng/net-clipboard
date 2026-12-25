@@ -50,7 +50,7 @@ contains clipboard content, passwords or keys. It is rotated at 1 MB
 | no clip on the server for this username/password | Nothing sent yet, the server was restarted, or the username/password differ between the PCs. |
 | server returned HTTP 407 | The proxy wants a login. Turn on *Log in to the proxy with my Windows account* in Settings. If it is already on, the proxy rejected your account; the log shows which methods it offered (`Proxy-Authenticate`). |
 | HttpSendRequest: error 12007 / 12029 | Cannot resolve or reach the server or proxy. Check the proxy setting; compare with the browser. |
-| Clip too large: The clip is … after compression; this PC's limit is 32.0 MB | Checked on the copier before uploading. Send fewer or smaller files, or zip them first if they compress well. |
+| packed clip exceeds 32 MB | Checked on the copier before uploading. Send fewer or smaller files, or zip them first if they compress well. |
 | the server rejected the clip (…) as too large for its limit | The server's `-max-clip` is smaller than the clip. Raise it on the server. |
 | cannot send "…": invalid character in name / reserved device name | A file name that Windows cannot create (e.g. from a ZIP made on another OS). Rename it. |
 | the clip contains an invalid file name | The paster refuses clips with unsafe paths (`..`, drive letters, …). |

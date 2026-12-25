@@ -25,6 +25,23 @@ and cryptographic primitive signatures. The linker selects the platform's
 implementation. The Windows application builds the vendored zstd C source,
 while Linux uses system headers and links to libzstd dynamically.
 
+The shared entry points are in `client/common/transfer.cpp`.
+
+- `encode_clip()` packs the entries, generates metadata from the final
+  selection and encrypts both sections. Windows supplies a list to record
+  any formats dropped to fit. Linux requires every entry to fit.
+- `decode_clip()` authenticates both sections and parses the complete
+  payload before returning it to the caller. On failure the caller's
+  payload stays unchanged.
+- `clipboard_formats.cpp` defines the allow-list, stable metadata IDs,
+  labels and priorities. Win32 clipboard registration stays in
+  `client/windows/clipboard.cpp`.
+
+The serializer writes the stored form once. It tries Zstandard in a
+separate buffer bounded by the packed size limit and keeps the smaller
+representation. The parser reads stored entries directly from the
+decrypted bytes. Compressed entries use a decompression buffer.
+
 ## Clipboard info on both platforms
 
 `common/info.cpp` builds a bounded description of the final payload,
@@ -65,13 +82,13 @@ A single tray program using Windows APIs and statically compiled Zstandard.
 
 | Module | Responsibility | Windows API |
 |---|---|---|
-| `main.cpp` | tray icon, menu, hotkey, notifications, status feedback, jobs, interception dialog | Shell_NotifyIcon, RegisterHotKey, TaskDialogIndirect |
+| `main.cpp` | tray icon, menu, hotkey, notifications, status feedback and dialogs | Shell_NotifyIcon, RegisterHotKey, TaskDialogIndirect |
+| `jobs.cpp` | send, fetch and info workers | OleInitialize, GetComputerNameW |
 | `settings.cpp` | settings dialog, key derivation on OK | dialog resource |
 | `config.cpp` | INI next to the exe; DPAPI-protected keys | GetPrivateProfileString |
 | `crypto.cpp` | PBKDF2, HMAC, AES-GCM, random, DPAPI | CNG (bcrypt), crypt32 |
 | `payload.cpp` | shared payload serialization and parsing | none |
 | `compress.cpp` | shared Zstandard compression | bundled libzstd |
-| `formats.cpp` | clipboard format allow-list, priorities, clip descriptions and size budget | none |
 | `clipboard.cpp` | clipboard formats to/from payload entries; CF_HDROP for staged files | user32 clipboard, GDI (EMF) |
 | `files.cpp` | copier: files and virtual files to entries; paster: staging folder, Mark of the Web | file API, shell32 (DragQueryFile), OLE (OleGetClipboard) |
 | `image.cpp` | CF_DIB to PNG and PNG to CF_DIB | WIC |
@@ -112,7 +129,7 @@ downloads report bytes and a percentage when the total is known.
 
 1. Hotkey or menu, then `start_send()`, which checks the mode and starts the
    job. Everything else runs on the job thread.
-2. `read_clipboard()` collects the formats on the allow-list (`formats.cpp`),
+2. `read_clipboard()` collects the formats on the allow-list (`clipboard_formats.cpp`),
    converting CF_DIB to PNG and EMF to bytes. Office renders some formats only
    when asked, so this can take a moment. Each format's size and read time is
    logged.
@@ -120,11 +137,12 @@ downloads report bytes and a percentage when the total is known.
    virtual files (see docs/protocol.md). Real files are listed first, and
    their total is checked against the 256 MB raw limit before anything is
    read.
-4. `fit_payload()` serializes and compresses the payload. If it exceeds
-   32 MB, the lowest-priority formats are dropped; files never are. If it
-   still does not fit, the error gives both sizes and the limit.
-5. `serialize_info()`, `encrypt_blob()` and `net_put_clip()`. A `413` from the server is
-   reported as the server's limit (`-max-clip`).
+4. `encode_clip()` uses `fit_payload()` to drop the lowest-priority
+   clipboard formats if needed. It always keeps files, directories and
+   the final remaining entry. If the result still exceeds the limit,
+   the job stops before upload.
+5. `net_put_clip()` uploads the encrypted blob. A `413` reports the
+   server's limit (`-max-clip`).
 6. Show a notification with the result.
 
 The copier never sends Ctrl+C itself: by the time the user presses the hotkey,
@@ -136,7 +154,7 @@ the source window may no longer be active, so copying stays a separate step.
    last external foreground window before the menu opened, tracked with
    `EVENT_SYSTEM_FOREGROUND` and ignoring our own windows and taskbar or tray
    windows.
-2. On the job thread: `net_get_clip()`, `decrypt_blob()`, `parse_payload()`,
+2. On the job thread: `net_get_clip()`, `decode_clip()`,
    `prepare_clipboard()` and `stage_files()`. The last cleans `%TEMP%\net-clipboard\` and writes
    any files to a new folder below it.
    That folder is therefore never more than one fetch: it is also emptied at

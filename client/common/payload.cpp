@@ -1,12 +1,10 @@
 #include "payload.h"
 
-#include <cstring>
-
 #include "compress.h"
 #include "text.h"
 #include "wire.h"
 
-static const char kPayloadMagic[4] = {'N', 'C', 'P', '5'};
+static constexpr char kPayloadMagic[] = "NCP5";
 static const uint8_t kStored = 0, kZstd = 1;
 
 uint64_t Payload::data_size() const {
@@ -40,7 +38,11 @@ Bytes serialize_payload(const Payload& p, bool compress) {
         if (size > kMaxPayloadRaw) return {};
     }
     wire::Writer w;
-    w.b.reserve(size);
+    w.b.reserve(9 + size);
+    w.raw(kPayloadMagic, 4);
+    w.u8(kStored);
+    w.u32(static_cast<uint32_t>(size));
+    const size_t header = w.b.size();
     w.u64(p.created_unix_ms);
     w.str(p.host);
     w.u32((uint32_t)p.entries.size());
@@ -52,36 +54,18 @@ Bytes serialize_payload(const Payload& p, bool compress) {
         w.u32((uint32_t)e.data.size());
         w.raw(e.data.data(), e.data.size());
     }
-    const Bytes& body = w.b;
-    Bytes packed;
-    bool packed_ok = compress && zstd_compress(body, packed) && packed.size() < body.size();
-    wire::Writer out;
-    out.b.reserve(9 + (packed_ok ? packed.size() : body.size()));
-    out.raw(kPayloadMagic, 4);
-    out.u8(packed_ok ? kZstd : kStored);
-    out.u32((uint32_t)body.size());
-    const Bytes& data = packed_ok ? packed : body;
-    out.raw(data.data(), data.size());
-    return std::move(out.b);
+    // The stored form is already complete. Compress only the body and keep
+    // the original buffer if compression fails or saves no space.
+    if (compress) {
+        Bytes packed(w.b.begin(), w.b.begin() + header);
+        packed[4] = kZstd;
+        if (append_zstd(w.b.data() + header, size, packed) && packed.size() < w.b.size())
+            return packed;
+    }
+    return std::move(w.b);
 }
 
-bool parse_payload(const Bytes& packed, Payload& out) {
-    const size_t header = 4 + 1 + 4;
-    if (packed.size() < header || memcmp(packed.data(), kPayloadMagic, 4) != 0) return false;
-    uint8_t method = packed[4];
-    size_t raw_size = 0;
-    for (int i = 0; i < 4; i++) raw_size |= (size_t)packed[5 + i] << (8 * i);
-    if (raw_size > kMaxPayloadRaw) return false;
-    Bytes body;
-    if (method == kStored) {
-        if (packed.size() - header != raw_size) return false;
-        body.assign(packed.begin() + header, packed.end());
-    } else if (method == kZstd) {
-        if (!zstd_decompress(packed.data() + header, packed.size() - header, raw_size, body)) return false;
-    } else {
-        return false;
-    }
-    wire::Reader r(body);
+static bool parse_body(wire::Reader r, Payload& out) {
     out = Payload{};
     out.created_unix_ms = r.u64();
     out.host = r.str();
@@ -96,13 +80,29 @@ bool parse_payload(const Bytes& packed, Payload& out) {
         e.attrs = r.u32();
         uint32_t len = r.u32();
         e.data = r.bytes(len);
-        if (r.ok && kind >= (uint8_t)EntryKind::ClipboardFormat && kind <= (uint8_t)EntryKind::ByteString) {
-            e.kind = (EntryKind)kind;
-            if (e.is_path() && !valid_relative_path(e.name, nullptr)) return false;
-            if (e.kind == EntryKind::Directory && len != 0) return false;
-            if (e.kind == EntryKind::ByteString && (count != 1 || !e.name.empty())) return false;
-            out.entries.push_back(std::move(e));
-        }
+        if (!r.ok) return false;
+        // Unknown entry kinds are length-delimited and can be skipped.
+        if (kind < uint8_t(EntryKind::ClipboardFormat) || kind > uint8_t(EntryKind::ByteString)) continue;
+        e.kind = static_cast<EntryKind>(kind);
+        if (e.is_path() && !valid_relative_path(e.name, nullptr)) return false;
+        if (e.kind == EntryKind::Directory && len != 0) return false;
+        if (e.kind == EntryKind::ByteString && (count != 1 || !e.name.empty())) return false;
+        out.entries.push_back(std::move(e));
     }
-    return r.ok && r.pos == body.size();
+    return r.ok && r.pos == r.b.size();
+}
+
+bool parse_payload(const Bytes& packed, Payload& out) {
+    wire::Reader r(packed);
+    if (r.string_bytes(4) != kPayloadMagic) return false;
+    uint8_t method = r.u8();
+    uint32_t raw_size = r.u32();
+    if (!r.ok || raw_size > kMaxPayloadRaw) return false;
+    size_t remaining = packed.size() - r.pos;
+    if (method == kStored) return remaining == raw_size && parse_body(r, out);
+    if (method != kZstd) return false;
+
+    Bytes body;
+    if (!zstd_decompress(packed.data() + r.pos, remaining, raw_size, body)) return false;
+    return parse_body(wire::Reader(body), out);
 }

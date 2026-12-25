@@ -2,6 +2,7 @@
 #include "files.h"
 #include "net.h"
 #include "text.h"
+#include "transfer.h"
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -49,15 +50,10 @@ void send(const Config& cfg, bool bytes, const std::vector<std::string>& args, F
     } else {
         add_paths(args, p);
     }
-    Bytes plain = serialize_payload(p);
-    if (plain.empty()) throw runtime_error("invalid clip or uncompressed body exceeds 256 MB");
-    if (plain.size() > kMaxPayload) throw runtime_error("packed clip exceeds 32 MB");
-    Bytes metadata = serialize_info(p, plain.size());
-    p.entries.clear();
     std::string err;
     Bytes blob;
-    if (!encrypt_blob(cfg.keys, metadata, plain, blob, &err)) throw runtime_error(err);
-    wipe(plain);
+    if (!encode_clip(cfg.keys, p, blob, &err)) throw runtime_error(err);
+    p.entries.clear();
     net_put_clip(cfg, blob, feedback);
 }
 
@@ -66,12 +62,9 @@ void write_output(const char* data, size_t size) {
 }
 
 void fetch(const Config& cfg, bool bytes, const std::string& dir, bool force, Feedback feedback) {
-    Bytes plain;
     std::string err;
-    if (!decrypt_blob(cfg.keys, net_get_clip(cfg, feedback), plain, &err)) throw runtime_error(err);
     Payload p;
-    if (!parse_payload(plain, p)) throw runtime_error("invalid or incompatible clip (expected NCP5)");
-    wipe(plain);
+    if (!decode_clip(cfg.keys, net_get_clip(cfg, feedback), p, &err)) throw runtime_error(err);
     if (!bytes) {
         if (!p.has_files()) throw CliError(4, "clip contains no files or directories");
         extract_files(p, dir, force);
@@ -96,56 +89,88 @@ void fetch(const Config& cfg, bool bytes, const std::string& dir, bool force, Fe
     }
     throw CliError(4, "clip contains no plain text or byte string");
 }
+
+enum class Command { None, Help, Version, Init, Info, CopyFile, PasteFile, CopyString, PasteString };
+
+struct Options {
+    Command command = Command::None;
+    bool verbose = false, quiet = false, force = false, json = false;
+    std::string field;
+    std::vector<std::string> args;
+};
+
+Command parse_command(const std::string& name) {
+    if (name == "init") return Command::Init;
+    if (name == "info" || name == "i") return Command::Info;
+    if (name == "copy" || name == "cf" || name == "copy-file") return Command::CopyFile;
+    if (name == "paste" || name == "pf" || name == "paste-file") return Command::PasteFile;
+    if (name == "cs" || name == "copy-string") return Command::CopyString;
+    if (name == "ps" || name == "paste-string") return Command::PasteString;
+    throw CliError(2, usage);
+}
+
+Options parse_options(int argc, char** argv) {
+    Options opts;
+    bool parse_flags = true;
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (!parse_flags || arg.size() < 2 || arg[0] != '-') {
+            if (opts.command == Command::None) opts.command = parse_command(arg);
+            else opts.args.push_back(arg);
+            continue;
+        }
+        if (arg == "--") parse_flags = false;
+        else if (arg == "-v" || arg == "--verbose") opts.verbose = true;
+        else if (arg == "-q" || arg == "--quiet") opts.quiet = true;
+        else if (arg == "--json") opts.json = true;
+        else if (arg == "--field" || (arg == "-f" && opts.command == Command::Info)) {
+            if (++i == argc || !opts.field.empty() || !valid_field(argv[i]))
+                throw CliError(2, "expected one valid field (see --help)");
+            opts.field = argv[i];
+        } else if (arg == "-f" || arg == "--force") opts.force = true;
+        else if (arg == "-h" || arg == "--help") { opts.command = Command::Help; return opts; }
+        else if (arg == "--version") { opts.command = Command::Version; return opts; }
+        else throw CliError(2, "unknown option (see --help)");
+    }
+    return opts;
+}
+
+bool valid_arguments(const Options& opts) {
+    if (opts.force && opts.command != Command::PasteFile) return false;
+    if ((opts.json || !opts.field.empty()) && opts.command != Command::Info) return false;
+
+    switch (opts.command) {
+        case Command::CopyFile: return !opts.args.empty();
+        case Command::PasteFile:
+        case Command::CopyString: return opts.args.size() <= 1;
+        case Command::Info: return opts.args.empty() && (!opts.json || opts.field.empty());
+        case Command::Init:
+        case Command::PasteString: return opts.args.empty();
+        default: return false;
+    }
+}
 }  // namespace
 
 int main(int argc, char** argv) try {
     umask(0077);
-    bool verbose = false, quiet = false, force = false, options = true, json = false;
-    std::string cmd, field;
-    std::vector<std::string> args;
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (options && arg == "--") options = false;
-        else if (options && (arg == "-v" || arg == "--verbose")) verbose = true;
-        else if (options && (arg == "-q" || arg == "--quiet")) quiet = true;
-        else if (options && arg == "--json") json = true;
-        else if (options && (arg == "--field" || (arg == "-f" && (cmd == "info" || cmd == "i")))) {
-            if (++i == argc || !field.empty() || !valid_field(argv[i])) throw CliError(2, "expected one valid field (see --help)");
-            field = argv[i];
-        } else if (options && (arg == "-f" || arg == "--force")) force = true;
-        else if (options && (arg == "-h" || arg == "--help")) { std::cout << usage; return 0; }
-        else if (options && arg == "--version") { std::cout << NC_VERSION << '\n'; return 0; }
-        else if (options && arg.size() > 1 && arg[0] == '-') throw CliError(2, "unknown option (see --help)");
-        else if (cmd.empty()) cmd = arg;
-        else args.push_back(arg);
-    }
-    bool cf = cmd == "copy" || cmd == "cf" || cmd == "copy-file";
-    bool pf = cmd == "paste" || cmd == "pf" || cmd == "paste-file";
-    bool cs = cmd == "cs" || cmd == "copy-string";
-    bool ps = cmd == "ps" || cmd == "paste-string";
-    bool info = cmd == "info" || cmd == "i";
-    if ((!pf && force) || (!info && (json || !field.empty())) || (json && !field.empty()) ||
-        !(cf || pf || cs || ps || info || cmd == "init") ||
-        (cf ? args.empty() : args.size() > (pf || cs ? 1u : 0u))) {
-        std::cerr << usage;
-        return 2;
-    }
-    if (cmd == "init") {
-        init_config();
-        return 0;
-    }
+    const Options opts = parse_options(argc, argv);
+    if (opts.command == Command::Help) { std::cout << usage; return 0; }
+    if (opts.command == Command::Version) { std::cout << NC_VERSION << '\n'; return 0; }
+    if (!valid_arguments(opts)) { std::cerr << usage; return 2; }
+    if (opts.command == Command::Init) { init_config(); return 0; }
+
     const Config cfg = load_config();
     net_lock_mode(cfg.mode);
-    Feedback feedback{verbose, !quiet && isatty(STDERR_FILENO)};
-    if (info) {
-        auto out = format_info(net_get_info(cfg, feedback), json, field);
+    Feedback feedback{opts.verbose, !opts.quiet && isatty(STDERR_FILENO)};
+    if (opts.command == Command::Info) {
+        auto out = format_info(net_get_info(cfg, feedback), opts.json, opts.field);
         write_output(out.data(), out.size());
-    } else if (cf || cs) {
+    } else if (opts.command == Command::CopyFile || opts.command == Command::CopyString) {
         if (cfg.mode != Mode::Copier) throw runtime_error("paster cannot upload");
-        send(cfg, cs, args, feedback);
+        send(cfg, opts.command == Command::CopyString, opts.args, feedback);
     } else {
         if (cfg.mode != Mode::Paster) throw runtime_error("paste requires paster mode");
-        fetch(cfg, ps, args.empty() ? "." : args.front(), force, feedback);
+        fetch(cfg, opts.command == Command::PasteString, opts.args.empty() ? "." : opts.args.front(), opts.force, feedback);
     }
     return 0;
 } catch (const CliError& e) {

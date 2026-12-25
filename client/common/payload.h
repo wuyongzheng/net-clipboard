@@ -11,8 +11,8 @@
 enum class EntryKind : uint8_t {
     ClipboardFormat = 1,  // name = clipboard format name, data = raw bytes
     File = 2,             // name = relative path ('/'-separated), data = contents
-    Directory = 3,
-    ByteString = 4,       // unnamed, unmodified bytes (Linux cs)        // name = relative path, no data
+    Directory = 3,        // name = relative path, no data
+    ByteString = 4,       // unnamed, unmodified bytes (Linux cs)
 };
 
 struct Entry {
