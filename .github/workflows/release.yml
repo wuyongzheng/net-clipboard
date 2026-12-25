@@ -10,7 +10,10 @@ permissions:
   contents: write  # to create the release
 
 jobs:
+  linux:
+    uses: ./.github/workflows/linux.yml
   release:
+    needs: linux
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -23,13 +26,18 @@ jobs:
         run: |
           v=$(make -s version)
           if [ "$GITHUB_REF_NAME" != "v$v" ]; then
-            echo "tag $GITHUB_REF_NAME does not match version $v in client/res/version.h"
+            echo "tag $GITHUB_REF_NAME does not match version $v in client/common/version.h"
             exit 1
           fi
       - name: Test server
         run: cd server && go vet ./... && go test ./...
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          path: build/clients
+          merge-multiple: true
       - name: Build release files
-        run: make dist
+        run: make dist CLIENT_DIR=build/clients
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}

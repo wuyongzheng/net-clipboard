@@ -22,18 +22,19 @@ OBJ      = $(BUILD)\obj
 E2E_PORT = 18080
 
 # /MT links the C/C++ runtime statically, so the exe needs no VC++ redistributable.
-CXXFLAGS = /nologo /std:c++17 /O2 /W3 /EHsc /MT /utf-8 /permissive- /Zc:__cplusplus \
+CXXFLAGS = /nologo /std:c++17 /Iclient\windows /Iclient\common /Ithird_party\zstd /O2 /W3 /EHsc /MT /utf-8 /permissive- /Zc:__cplusplus \
            /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /DNOMINMAX
 # The manifest is embedded through app.rc, so the linker must not add one.
 LDFLAGS  = /nologo /MANIFEST:NO /OPT:REF /OPT:ICF
 LIBS     = bcrypt.lib crypt32.lib wininet.lib ole32.lib oleaut32.lib uuid.lib windowscodecs.lib \
            shell32.lib comctl32.lib user32.lib gdi32.lib
 
-CORE_OBJS = $(OBJ)\util.obj $(OBJ)\log.obj $(OBJ)\crypto.obj $(OBJ)\payload.obj $(OBJ)\compress.obj \
+CORE_OBJS = $(OBJ)\util_win.obj $(OBJ)\blob.obj $(OBJ)\text.obj $(OBJ)\zstd.obj \
+            $(OBJ)\util.obj $(OBJ)\log.obj $(OBJ)\crypto.obj $(OBJ)\payload.obj $(OBJ)\compress.obj \
             $(OBJ)\formats.obj $(OBJ)\image.obj $(OBJ)\clipboard.obj $(OBJ)\files.obj $(OBJ)\net.obj \
             $(OBJ)\config.obj $(OBJ)\hotkey.obj
 APP_OBJS  = $(CORE_OBJS) $(OBJ)\paste.obj $(OBJ)\settings.obj $(OBJ)\main.obj
-TEST_OBJS = $(CORE_OBJS) $(OBJ)\test_main.obj
+TEST_OBJS = $(CORE_OBJS) $(OBJ)\test_windows.obj
 
 all: client
 
@@ -48,18 +49,24 @@ $(BUILD)\tests.exe: $(OBJ) $(TEST_OBJS)
 	$(LINK) $(LDFLAGS) /SUBSYSTEM:CONSOLE /OUT:$@ $(TEST_OBJS) $(LIBS)
 
 # NMAKE has no automatic header dependencies: rebuild on any header change.
-$(APP_OBJS) $(OBJ)\test_main.obj: client\src\*.h client\res\resource.h client\res\version.h
+$(APP_OBJS) $(OBJ)\test_windows.obj: client\windows\*.h client\common\*.h client\tests\*.h third_party\zstd\*.h client\windows\res\resource.h client\common\version.h
 
-{client\src}.cpp{$(OBJ)}.obj::
+$(OBJ)\zstd.obj: third_party\zstd\zstd.c
+	$(CXX) /nologo /O2 /MT /TC /c /Fo$@ third_party\zstd\zstd.c
+
+{client\common}.cpp{$(OBJ)}.obj::
+	$(CXX) $(CXXFLAGS) /c /Fo$(OBJ)\ $<
+
+{client\windows}.cpp{$(OBJ)}.obj::
 	$(CXX) $(CXXFLAGS) /c /Fo$(OBJ)\ $<
 
 {client\tests}.cpp{$(OBJ)}.obj::
 	$(CXX) $(CXXFLAGS) /c /Fo$(OBJ)\ $<
 
-$(OBJ)\app.res: client\res\app.rc client\res\resource.h client\res\version.h client\res\app.manifest \
-                client\res\copier.ico client\res\paster.ico client\res\copier_busy.ico \
-                client\res\paster_busy.ico
-	$(RC) /I client\res /fo $@ client\res\app.rc
+$(OBJ)\app.res: client\windows\res\app.rc client\windows\res\resource.h client\common\version.h client\windows\res\app.manifest LICENSE THIRD-PARTY-NOTICES.txt \
+                client\windows\res\copier.ico client\windows\res\paster.ico client\windows\res\copier_busy.ico \
+                client\windows\res\paster_busy.ico
+	$(RC) /I . /I client\common /I client\windows\res /fo $@ client\windows\res\app.rc
 
 $(OBJ):
 	if not exist $(OBJ) mkdir $(OBJ)

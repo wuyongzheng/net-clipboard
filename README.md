@@ -1,7 +1,13 @@
 # net-clipboard
 
-One-way clipboard transfer between two Windows PCs, through a small server you
-run.
+One-way clipboard transfer between Windows and headless Linux machines
+through a small server you run. Either end can use the Windows tray app or
+the [Linux command line](#linux-command-line).
+
+**Upgrading from 0.2.x** — update both clients and copy again. Version 0.3.0
+uses a new payload format with Zstandard. The server API and keys are unchanged.
+
+On Windows:
 
 | Copier | Paster |
 |---|---|
@@ -12,7 +18,7 @@ run.
 - **Paster**: press a hotkey to fetch it from the server, put
   it on the clipboard and paste it (Ctrl+V) into the active window.
 
-Both PCs run the same `net-clipboard.exe`; the mode is chosen on first start.
+Both Windows PCs run the same `net-clipboard.exe`; the mode is chosen on first start.
 A paster never uploads anything: it has no upload command, and the network
 layer refuses every request other than GET in paster mode.
 
@@ -60,8 +66,9 @@ setting:
   in memory only.
 - **Keeps formatting.** Rich text, HTML tables, Office content, images and
   files arrive as they were copied, not just plain text.
-- **Nothing to install.** It is a single portable `.exe` with no runtime
-  dependencies, plus a single static Linux binary for the server.
+- **Portable Windows client.** The single `.exe` includes its runtime and
+  compression library. The headless CLI links to Linux system libraries.
+  The Go server is a static binary.
 
 ## How it works
 
@@ -155,6 +162,79 @@ Check from a browser: `https://clip.example.com/` (or
 reachable". All options and a systemd example with
 Let's Encrypt are in [docs/server.md](docs/server.md).
 
+## Linux command line
+
+Download `net-clipboard-linux-amd64` or `net-clipboard-linux-arm64` from
+[Releases](../../releases/latest), verify it against `SHA256SUMS`, and install
+it as `net-clipboard` on your PATH. For example, on x86-64:
+
+```sh
+install -Dm755 net-clipboard-linux-amd64 ~/.local/bin/net-clipboard
+net-clipboard init
+```
+
+The CLI uses system libcurl, libcrypto, libzstd and the C++ runtime. If the
+prebuilt binary is incompatible with your system, [build with
+`make cli`](docs/building.md#linux-cli). No desktop session is needed.
+
+Run `init` once on each Linux machine. Choose **paster** (default) or
+**copier** and enter the server URL, username and password. Use matching
+credentials at both ends. The role is fixed at setup. There is no command-line
+override and a paster can only GET from the server.
+
+On the copier:
+
+```sh
+net-clipboard copy ./the-file.pptx
+net-clipboard cf ./资料/ report.pdf
+net-clipboard cs '你好'
+cat example.py | net-clipboard cs
+```
+
+On the paster:
+
+```sh
+net-clipboard paste                # extract files into the current directory
+net-clipboard pf ~/Downloads/      # existing destination directory
+net-clipboard pf -f ~/Downloads/   # replace existing regular files
+net-clipboard ps                   # print plain text
+net-clipboard ps > example.py
+```
+
+| Command | Aliases | Input or output |
+|---|---|---|
+| `copy-file PATH...` | `copy`, `cf` | Regular files and recursive directories, skipping symbolic links |
+| `paste-file [-f\|--force] [DIR]` | `paste`, `pf` | Files and directories, retaining their top-level names |
+| `copy-string [TEXT]` | `cs` | Literal UTF-8 text or stdin when omitted |
+| `paste-string` | `ps` | UTF-8 plain text to stdout with no added newline |
+
+Each command selects exactly one type. If a Windows clip has both, use either
+paste command. An absent type is an error. Text converts LF to CRLF on upload
+and CRLF to LF on output. File bytes are unchanged. Paths use UTF-8 and
+must satisfy the [shared filename rules](docs/protocol.md#files-and-folders).
+Use `--` before arguments beginning with a dash. Prefer stdin for sensitive
+text since arguments may be visible in shell history or process listings.
+
+Files go directly into the destination. Existing directories can be merged.
+The CLI checks for conflicts before writing, refuses symbolic links and
+requires `--force` to replace regular files. New files are private, have no
+execute bits and retain their modification time and read-only status.
+An I/O failure can leave partial output. Shell redirection such as
+`ps > example.py` follows your shell's overwrite rules.
+
+Settings live in `$XDG_CONFIG_HOME/net-clipboard/config.ini`, normally
+`~/.config/net-clipboard/config.ini`. The directory must be mode 0700 and
+the file 0600. **Keep this file private.** It contains the derived clip ID
+and encryption key in hex. Anyone who copies it can read and replace clips.
+The password is never saved. To change credentials, remove the old config
+and run `init` again.
+
+Proxy settings follow libcurl (`http_proxy` lowercase only, `https_proxy`,
+`all_proxy`, `no_proxy` and their uppercase forms except `HTTP_PROXY`).
+There is no automatic NTLM login or redirect handling. Use `-v` for HTTP
+status and byte counts on stderr. The CLI writes no log. Exit status is zero
+on success and nonzero on failure.
+
 ## Client setup (Windows 10 or later)
 
 1. Download `net-clipboard.exe` from [Releases](../../releases/latest), or
@@ -202,7 +282,7 @@ to it. With it off, a proxy that asks for a login gets HTTP 407.
 If your company inspects HTTPS traffic, its certificate is trusted through the
 Windows certificate store, so there is nothing to configure for that.
 
-## Usage
+## Windows usage
 
 Copier (Internet PC):
 
@@ -249,4 +329,5 @@ help. Common messages and their meaning are listed in
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The Windows client also incorporates Zstandard
+under the BSD option. See [third-party notices](THIRD-PARTY-NOTICES.txt).

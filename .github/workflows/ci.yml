@@ -1,6 +1,3 @@
-# Build and test on every push and pull request. The client's unit tests need
-# wine and run locally (make check); here the server is tested and the client
-# is built, which catches most breakage.
 name: CI
 
 on:
@@ -12,6 +9,17 @@ permissions:
   contents: read
 
 jobs:
+  linux:
+    uses: ./.github/workflows/linux.yml
+  msvc:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build Windows client and run unit tests
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          nmake /f Makefile.msvc client check-client
   build:
     runs-on: ubuntu-24.04
     steps:
@@ -22,7 +30,7 @@ jobs:
       - name: Install MinGW-w64 (win32 threads)
         run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64
       - name: Build
-        run: make
+        run: make client tests server
       - name: Test server
         run: cd server && go vet ./... && go test ./...
       - name: Check versions agree

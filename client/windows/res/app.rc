@@ -1,0 +1,65 @@
+#include <windows.h>
+#include "resource.h"
+#include "version.h"
+
+101 RCDATA "THIRD-PARTY-NOTICES.txt"
+102 RCDATA "LICENSE"
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
+
+IDI_COPIER ICON "copier.ico"
+IDI_PASTER ICON "paster.ico"
+IDI_COPIER_BUSY ICON "copier_busy.ico"
+IDI_PASTER_BUSY ICON "paster_busy.ico"
+
+IDD_SETTINGS DIALOGEX 0, 0, 280, 260
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "net-clipboard settings"
+FONT 8, "MS Shell Dlg 2"
+BEGIN
+    GROUPBOX        "Mode", -1, 7, 7, 266, 54
+    AUTORADIOBUTTON "&Copier: this PC sends its clipboard to the server", IDC_COPIER, 14, 19, 252, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Paster: this PC fetches the clipboard from the server", IDC_PASTER, 14, 31, 252, 10
+    LTEXT           "", IDC_MODE_NOTE, 14, 45, 252, 10
+    LTEXT           "&Server URL:", -1, 7, 70, 62, 8
+    EDITTEXT        IDC_SERVER, 72, 68, 201, 12, ES_AUTOHSCROLL | WS_GROUP
+    LTEXT           "&Username:", -1, 7, 88, 62, 8
+    EDITTEXT        IDC_USER, 72, 86, 201, 12, ES_AUTOHSCROLL
+    LTEXT           "Pass&word:", -1, 7, 106, 62, 8
+    EDITTEXT        IDC_PASS, 72, 104, 201, 12, ES_AUTOHSCROLL | ES_PASSWORD
+    LTEXT           "&Hotkey:", -1, 7, 124, 62, 8
+    EDITTEXT        IDC_HOTKEY, 72, 122, 201, 12, ES_AUTOHSCROLL
+    LTEXT           "Modifiers: Ctrl, Alt, Shift, Win. Example: Ctrl+Alt+Shift+V", -1, 72, 136, 201, 8
+    AUTOCHECKBOX    "Press Ctrl+&V in the active window after fetching", IDC_PASTE, 72, 150, 201, 10
+    GROUPBOX        "Proxy", -1, 7, 166, 266, 68
+    AUTORADIOBUTTON "Use Windows pro&xy settings (same as the browser)", IDC_PROXY_SYSTEM, 14, 178, 252, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Ma&nual proxy:", IDC_PROXY_MANUAL, 14, 191, 68, 10
+    AUTORADIOBUTTON "N&o proxy (direct connection)", IDC_PROXY_NONE, 14, 204, 252, 10
+    EDITTEXT        IDC_PROXY_ADDR, 84, 189, 182, 12, ES_AUTOHSCROLL | WS_GROUP
+    AUTOCHECKBOX    "Log in to the proxy with my Windows account (NTLM/&Kerberos)", IDC_PROXY_AUTH, 14, 218, 252, 10
+    DEFPUSHBUTTON   "OK", IDOK, 169, 240, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 223, 240, 50, 14
+END
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION NC_VERSION_MAJOR,NC_VERSION_MINOR,NC_VERSION_PATCH,0
+PRODUCTVERSION NC_VERSION_MAJOR,NC_VERSION_MINOR,NC_VERSION_PATCH,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "net-clipboard: one-way clipboard transfer"
+            VALUE "FileVersion", NC_VERSION
+            VALUE "ProductName", "net-clipboard"
+            VALUE "ProductVersion", NC_VERSION
+            VALUE "OriginalFilename", "net-clipboard.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

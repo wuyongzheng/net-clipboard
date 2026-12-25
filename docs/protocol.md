@@ -1,7 +1,8 @@
 # Protocol
 
-Backward compatibility is not a goal: client and server are updated together,
-and the format versions below change whenever needed.
+Both clients must use the same payload version. NCP4 replaces NCP3. Older
+clips need to be copied again. The server sees only encrypted blobs and
+requires no changes for this upgrade.
 
 ## Key derivation (client only)
 
@@ -12,12 +13,11 @@ id     = HMAC-SHA256(master, "id")     32 bytes, sent as 64 lowercase hex chars
 key    = HMAC-SHA256(master, "enc")    32 bytes, AES-256-GCM key, never sent
 ```
 
-The username and password are used as typed (leading/trailing whitespace of
-the username is trimmed by the settings dialog). The client stores
-`DPAPI(id || key)` hex-encoded in the INI file, never the password.
-
-PBKDF2 was chosen over Argon2/scrypt because it is built into Windows CNG,
-avoiding any third-party code.
+The clients trim leading and trailing whitespace from usernames during
+setup and preserve password whitespace. Windows stores `DPAPI(id || key)`
+in the INI, Linux stores `id || key` in a private 0600 file. Both use hex
+and neither stores the password. CNG on Windows and OpenSSL on Linux
+implement the same primitives.
 
 ## HTTP API
 
@@ -57,11 +57,15 @@ therefore only decrypts under the ID it was uploaded to.
 
 ## Payload (plaintext inside the blob)
 
-All integers little-endian. `str` = `u16 length` + UTF-8 bytes.
+All integers are little-endian. Every `str` is a `u16` byte count followed
+by exactly that many bytes of well-formed UTF-8, without a terminator or
+added BOM. No NUL, overlong sequence, encoded surrogate, truncated sequence
+or code point above U+10FFFF is valid. Reject oversized strings, never
+truncate them or substitute replacement characters.
 
 ```
-4     magic "NCP3"
-u8    compression   0 = stored, 1 = LZNT1 (RtlCompressBuffer)
+4     magic "NCP4"
+u8    compression   0 = stored, 1 = Zstandard
 u32   body size before compression (at most 256 MB)
 then the body, compressed or not:
   u64   created, Unix time in milliseconds (copier's clock)
@@ -78,24 +82,25 @@ then the body, compressed or not:
 ```
 
 The copier compresses the body and keeps the result only if it is smaller.
-LZNT1 is used because it is built into ntdll on every Windows version and
-works under wine. The better Compression API (cabinet.dll) is not
-implemented in wine, so it could not be tested.
+Method 1 stores a single Zstandard frame (level 3, no external dictionary).
+Both clients check the raw size before decompression and require exactly
+the declared output size. No trailing bytes are allowed.
 
 If the packed payload would exceed 32 MB (the server's default `-max-clip`),
-the copier drops clipboard formats with the lowest priority first, and logs
+the Windows copier drops clipboard formats with the lowest priority first, and logs
 what it dropped. Files and folders are never dropped: if they do not fit, the
 send fails and the error states the size after compression and the limit.
 
 Client and server limits are independent; the client does not learn the
 server's. A clip within the client's limit but over the server's is refused
-with `413`, which the client reports as such, naming `-max-clip`. Either side
-refuses an uncompressed body over 256 MB.
+with `413`, which the client reports as such, naming `-max-clip`. Both clients
+refuse an uncompressed body over 256 MB. Linux always sends the requested
+content as a whole or fails.
 
 ## Clipboard formats
 
 Entries are in the source clipboard's order, which is its order of
-preference. Only these formats are transferred (`client/src/formats.cpp`):
+preference. Only these formats are transferred (`client/windows/formats.cpp`):
 
 | name | priority | data |
 |---|---|---|
@@ -109,7 +114,13 @@ preference. Only these formats are transferred (`client/src/formats.cpp`):
 | `XML Spreadsheet` | 40 | Excel cells as XML, the fallback between Excel versions |
 | `CF_ENHMETAFILE` | 30 | enhanced metafile (vector picture), as `GetEnhMetaFileBits()` bytes |
 
-The paster puts every entry on the clipboard as plain data (an EMF is
+Linux `cs` writes one CF_UNICODETEXT entry. It accepts UTF-8 without embedded
+NUL, converts lone LF to CRLF and appends one UTF-16LE NUL. Linux `ps`
+reads only this format, checks surrogate pairs and the terminating NUL,
+converts CRLF to LF and leaves lone CR intact. Neither command handles files.
+The file commands ignore all clipboard format entries.
+
+The Windows paster puts every entry on the clipboard as plain data (an EMF is
 recreated with `SetEnhMetaFileBits()`). For `PNG` it sets both `PNG` and a
 24-bit `CF_DIB`, with transparency composited on white. Windows synthesizes
 `CF_TEXT`, `CF_BITMAP`, `CF_DIBV5`, `CF_METAFILEPICT` etc. from these. OLE
@@ -134,7 +145,7 @@ the list can be adjusted from a log.
 
 ## Files and folders
 
-**Copier.** If the clipboard holds `CF_HDROP` (files copied in Explorer), the
+**Windows copier.** If the clipboard holds `CF_HDROP` (files copied in Explorer), the
 copier sends those files. Folders are sent recursively, and an entry is sent
 for every folder, so empty folders survive. Directory symlinks and
 junctions are not followed and are logged as skipped. Other reparse points,
@@ -152,20 +163,29 @@ copied item's parent, with `/` as the separator, e.g. `Project/src/a.c`.
 Formats are still read as usual, so text, images etc. on the same clipboard
 travel along.
 
-**Names.** Both sides require every path component to be a valid Windows
-name:
+**Names on the wire.** Each path is one UTF-8 `str` as specified above.
+The only separator is U+002F (`/`). The name is relative to the parent of
+the copied item and includes the item's own name. For example,
+`资料/报告.pptx` occupies 18 UTF-8 bytes, so its length prefix is `12 00`
+(hex). Windows converts UTF-16 names strictly and translates backslashes to
+slashes. Linux uses filename bytes directly and rejects non-UTF-8 names,
+independently of locale. Neither platform performs Unicode normalization,
+case folding for storage, or character-set guessing. The wire limit is
+65,535 bytes per path. Both clients also enforce at most 30,000 UTF-16
+code units including separators and the following component rules:
+
 - not empty, `.` or `..`;
-- at most 255 characters;
+- at most 255 UTF-16 code units (a supplementary character counts as two);
 - no control characters or `<>:"\|?*`;
 - not ending in a space or dot;
 - not a device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`,
-  `LPT0`–`LPT9`, with or without an extension).
+  `LPT0`–`LPT9`, including superscript ¹, ² and ³, with or without an extension).
 
 This excludes absolute paths, drive letters and `..` traversal. The copier
 refuses to send such a name, and the paster refuses the whole clip if it
 contains one.
 
-**Paster.**
+**Windows paster.**
 1. Deletes everything below `%TEMP%\net-clipboard\`, which holds earlier
    fetches. It also does this at startup and on fetches without files.
 2. Writes the entries to a new folder `%TEMP%\net-clipboard\<yyyymmdd-hhmmss>\`.
@@ -181,3 +201,20 @@ contains one.
    formats. To other applications this looks exactly like a file copy in
    Explorer: Ctrl+V in Explorer copies the files, and Outlook, Teams etc.
    attach them.
+
+
+**Linux copier and paster.** The CLI handles regular files and folders,
+including empty directories. Symlinks are skipped during enumeration.
+File times are converted to and from 100 ns ticks since 1601-01-01 UTC.
+Bit 0 records a file with no write bits. Execute permissions never travel.
+The destination filesystem can impose additional limits, for example 255
+**bytes** per component or case-insensitive filename collisions. Names are
+never silently shortened or renamed.
+
+Linux extraction validates the tree and checks for conflicts before writing
+directly into an existing destination. It opens components relative to
+directory descriptors without following symlinks, creates directories with
+0700 and files with 0600 (0400 for read-only files). With `--force` it
+replaces regular files by unlinking and exclusively creating a new file,
+leaving other hard links intact. No staging directory or later cleanup is
+involved. The operation is not transactional.

@@ -1,5 +1,7 @@
 # Building and testing
 
+## Windows client
+
 The Windows client builds with either toolchain, from the same sources:
 
 | Toolchain | Where | Build file | Output |
@@ -8,12 +10,38 @@ The Windows client builds with either toolchain, from the same sources:
 | Microsoft C++ Build Tools (MSVC) + NMAKE | Windows | `Makefile.msvc` | `build\msvc\` |
 
 Both produce a self-contained `net-clipboard.exe`: the C/C++ runtime is linked
-statically (`-static` / `/MT`) and only Windows system DLLs are used. There are
-no third-party libraries. The server is Go (standard library only) and builds
+statically (`-static` / `/MT`) and only Windows system DLLs are used. Both compile the pinned
+[zstd C source](../third_party/zstd/README.md) directly. No library download
+or external DLL is needed. The executable embeds the license notices. The server is Go (standard library only) and builds
 anywhere Go runs; it is built with `CGO_ENABLED=0` as a static binary.
 
 Keep the code compilable with both: no GCC- or MSVC-only extensions outside
-`#if` guards (see `NC_PRINTF` in `client/src/log.h`).
+`#if` guards (see `NC_PRINTF` in `client/windows/log.h`).
+
+## Linux CLI
+
+Build with `make cli`. This target requires GNU make, a C++17 compiler with
+filesystem support, pkg-config, and development packages providing
+`libcurl`, `libcrypto` (OpenSSL) and `libzstd`. To check prerequisites:
+
+```sh
+pkg-config --modversion libcurl libcrypto libzstd
+make cli
+build/net-clipboard --help
+```
+
+Use your distribution's development packages. For example, the library
+packages on Debian-based systems are `libcurl4-openssl-dev libssl-dev
+libzstd-dev`. On RPM-based systems they are commonly `libcurl-devel
+openssl-devel libzstd-devel`. The build fails if a dependency is unavailable.
+It never installs packages or falls back to the bundled Windows source.
+Override `CXX_LINUX` or `PKG_CONFIG` as needed. Go, Wine and the Windows
+toolchains are unnecessary for `make cli` and `make check-cli`.
+
+Prebuilt clients use glibc, libstdc++, libgcc, libcurl.so.4, libcrypto.so.3
+and libzstd.so.1. Compatibility depends on the architecture and shared
+library ABIs. Build locally on systems with different ABIs or older runtimes.
+Use `readelf -d build/net-clipboard` to inspect dependencies.
 
 ## MinGW-w64 (GNU make)
 
@@ -22,21 +50,27 @@ Requirements:
 | Tool | Used for |
 |---|---|
 | `x86_64-w64-mingw32-g++`, `x86_64-w64-mingw32-windres` (mingw-w64) | Windows client |
-| Go 1.22 or newer (`go` in `PATH`, or `/usr/local/go/bin/go`) | server |
+| Go 1.24 or newer (`go` in `PATH`, or `/usr/local/go/bin/go`) | server |
 | wine (64-bit), Linux only | running client tests |
 | python3 (standard library) | `make e2e` (imitates an intercepting proxy) and regenerating icons |
 
 ```
-make            build/net-clipboard.exe and build/net-clipboard-server
+make            Windows client, native Linux CLI and Go server
+make client     build/net-clipboard.exe
+make cli        build/net-clipboard
+make server     build/net-clipboard-server
 make tests      build/tests.exe
-make check      go vet + go test, then tests.exe under wine
-make e2e        start the server on 127.0.0.1:18080 and run tests.exe --e2e against it:
-                once directly, once with the server as a manual HTTP proxy;
-                then against client/tests/intercept_server.py on 127.0.0.1:18081, which
-                redirects like a proxy's confirmation page and must be reported as
-                interception; the client's HTTP log is written to build/e2e-client.log
+make check-cli  native Linux and common unit tests
+make check      both clients' unit tests plus version check and Go vet/test
+make e2e-cli    Linux round trips against a local server and proxy simulator
+make e2e        also run Windows and cross-platform round trips under Wine
+make dist       local release files and checksums in build/dist/
 make clean
 ```
+
+The end-to-end tests use Python 3, the Go server on loopback port 18080
+and an intercept simulator on 18081. Override `E2E_PORT` and
+`E2E_INTERCEPT_PORT` if needed. Logs are under `build/`.
 
 On Linux, wine uses its own prefix in `build/wineprefix` (created on first
 use), so `~/.wine` is not touched. Override `WINEPREFIX` or `E2E_PORT` if
@@ -73,7 +107,13 @@ seconds.
 
 - `server/server_test.go`: LRU eviction, replacement, entry limit, HTTP
   status codes, size suffix parsing.
-- `client/tests/test_main.cpp` (under wine):
+- `client/tests/test_common.h` and `test_linux.cpp` cover Unicode, path
+  validation, wire lengths, text conversion, compression, crypto and role locks.
+- `client/tests/e2e.py` uses isolated XDG directories and real client processes.
+  It checks type selection, directory merges, permissions, symlinks, overwrite
+  policy, proxy handling and transfers of Chinese filenames and text between
+  Linux and the Windows test program.
+- `client/tests/test_windows.cpp` (under wine):
   - hex encoding
   - PBKDF2 and HMAC known-answer vectors
   - key derivation
@@ -107,12 +147,12 @@ covered by automated tests. After changing them, check them by hand:
 
 ## Icons
 
-`client/res/*.ico` (normal and busy variants) are generated and committed. After
+`client/windows/res/*.ico` (normal and busy variants) are generated and committed. After
 changing `tools/make_icons.py`, run `python3 tools/make_icons.py`.
 
 ## Versioning and releases
 
-The client's version is defined once, in `client/res/version.h` (the three
+The client's version is defined once, in `client/common/version.h` (the three
 numbers and the `NC_VERSION` string); `app.rc` and the C++ code use it. The
 server's is `version` in `server/main.go`. `make version-check` (part of
 `make check` and of CI) fails if they disagree. The manifest's assembly
@@ -120,19 +160,22 @@ version is fixed at 1.0.0.0 and is not the product version.
 
 To release version X.Y.Z:
 
-1. Set X.Y.Z in `client/res/version.h` and `server/main.go`, run
+1. Set X.Y.Z in `client/common/version.h` and `server/main.go`, run
    `make check`, and commit.
 2. `git tag vX.Y.Z && git push origin master vX.Y.Z`
-3. The *Release* workflow (`.github/workflows/release.yml`) checks that the
-   tag matches the version, tests the server, runs `make dist` and creates a
-   **draft** release with `net-clipboard.exe`,
-   `net-clipboard-server-linux-amd64`, `net-clipboard-server-linux-arm64` and
-   `SHA256SUMS`, with notes generated from the commits.
-4. On GitHub, open *Releases*, edit the draft's notes if needed, and press
-   *Publish release*.
+3. The *Release* workflow checks that the tag matches the version, tests
+   the server and uses the reusable Linux workflow to build and test both
+   CLI architectures on native runners. A common container provides the
+   build environment. The runtime has no distribution name or release check.
+4. The release job collects both clients, builds the MinGW Windows program
+   and both static servers, and creates a **draft** with those five binaries,
+   `LICENSE`, `THIRD-PARTY-NOTICES.txt`, `SHA256SUMS` and generated notes.
+5. Review the draft on GitHub and publish it manually.
 
-`make dist` builds the same files locally in `build/dist/`.
+Local `make dist` packages the host CLI and both Linux servers plus the Windows
+client. With `CLIENT_DIR=path` it instead collects both prebuilt Linux clients
+from that directory, as the release workflow does.
 
-The *CI* workflow (`.github/workflows/ci.yml`) builds the client and the
-server and runs the server tests on every push to master and on every pull
-request. The client's unit tests need wine and are run locally only.
+CI builds the Windows client with MinGW and MSVC, runs Windows tests with
+MSVC, tests both native Linux clients and the server, and checks versions.
+The full cross-platform Wine suite runs locally.

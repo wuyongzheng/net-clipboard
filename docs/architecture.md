@@ -3,19 +3,51 @@
 ## Repository layout
 
 ```
-client/src/       Windows client (C++17, Win32 API only)
-client/res/       resources: dialog, icons, manifest, version info
-client/tests/     unit + end-to-end tests (console exe, runs under wine)
-server/           Go server (standard library only)
-tools/            make_icons.py: regenerates client/res/*.ico
-docs/             developer documentation
-Makefile          builds everything from Linux
+client/common/       Portable C++17 code shared by both clients
+client/windows/      Windows tray application and res/ resources
+client/linux/        Headless Linux CLI
+client/tests/        Common, native and interoperability tests
+third_party/zstd/    Pinned C sources for the Windows build only
+server/              Go server (standard library only)
+tools/               make_icons.py regenerates client/windows/res/*.ico
+docs/                User and developer documentation
+Makefile             GNU make builds all three programs on Linux
+Makefile.msvc        NMAKE builds the Windows client
 ```
 
-## Client
+## Shared client code
 
-A single tray program. All Windows functionality comes from system DLLs; no
-third-party code.
+Both clients compile the same payload reader/writer, Zstandard wrapper,
+UTF-8 and relative path validation, key derivation sequence and encrypted
+blob framing. See [protocol.md](protocol.md) for the exact representation.
+The common headers define byte buffers, keys and entry types, size limits
+and cryptographic primitive signatures. The linker selects the platform's
+implementation. The Windows application builds the vendored zstd C source,
+while Linux uses system headers and links to libzstd dynamically.
+
+## Linux CLI
+
+Each process performs one synchronous operation. `init` creates a private
+configuration under the XDG config directory with exclusive creation.
+The CLI verifies owner and permissions on every load. The saved clip ID and
+key are sufficient to use the clip, so protect the file like a password.
+
+The entry point locks the configured role before dispatch. Both dispatch
+and the send function reject uploads before opening source files or reading
+stdin on a paster. The PUT function checks the locked mode and the single
+libcurl request function independently enforces it. A GET has no body.
+libcurl uses environment proxies and verifies TLS using system settings.
+Redirects are disabled, the marker is checked and 407 is handled separately.
+Verbose output is limited to status and byte counts.
+
+File and text commands select entries explicitly. The CLI converts UTF-8
+to and from CF_UNICODETEXT. Linux file extraction uses descriptor-relative
+operations and exclusive creation. See [files and folders](protocol.md#files-and-folders).
+There is no desktop clipboard, staging area, background service or cleanup job.
+
+## Windows client
+
+A single tray program using Windows APIs and statically compiled Zstandard.
 
 | Module | Responsibility | Windows API |
 |---|---|---|
@@ -23,9 +55,9 @@ third-party code.
 | `settings.cpp` | settings dialog, key derivation on OK | dialog resource |
 | `config.cpp` | INI next to the exe; DPAPI-protected keys | GetPrivateProfileString |
 | `crypto.cpp` | PBKDF2, HMAC, AES-GCM, random, DPAPI | CNG (bcrypt), crypt32 |
-| `payload.cpp` | payload (de)serialization, compression, size budget | none |
-| `compress.cpp` | LZNT1 compression | ntdll `RtlCompressBuffer` |
-| `formats.cpp` | the allow-list of clipboard formats, with priorities | none |
+| `payload.cpp` | shared payload serialization and parsing | none |
+| `compress.cpp` | shared Zstandard compression | bundled libzstd |
+| `formats.cpp` | clipboard format allow-list, priorities, clip descriptions and size budget | none |
 | `clipboard.cpp` | clipboard formats to/from payload entries; CF_HDROP for staged files | user32 clipboard, GDI (EMF) |
 | `files.cpp` | copier: files and virtual files to entries; paster: staging folder, Mark of the Web | file API, shell32 (DragQueryFile), OLE (OleGetClipboard) |
 | `image.cpp` | CF_DIB to PNG and PNG to CF_DIB | WIC |

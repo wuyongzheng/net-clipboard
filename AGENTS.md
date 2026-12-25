@@ -20,26 +20,30 @@ agent-private memory store.
 ## Project summary
 
 One-way clipboard transfer: copier (Internet PC) → server → paster (corporate
-PC behind an NTLM, TLS-inspecting HTTP proxy). See README.md (users),
+PC behind an NTLM, TLS-inspecting HTTP proxy). Either end can also run
+the headless Linux CLI. See README.md (users),
 docs/server.md and docs/troubleshooting.md (more user detail),
 docs/architecture.md, docs/protocol.md, docs/building.md (developers).
 
 ## Build and test
 
 ```
-make            # client exe + server
+make            # Windows + native Linux clients and server
+make cli        # Linux client with system libraries
+make check-cli  # native C++ unit tests
+make e2e-cli    # Linux CLI against local server
 make check      # go vet/test + client unit tests under wine
 make e2e        # client <-> server round trip under wine
 make dist       # release files in build/dist (used by the release workflow)
 ```
 
-The version lives in `client/res/version.h` and `server/main.go`;
+The version lives in `client/common/version.h` and `server/main.go`;
 `make version-check` verifies they agree. Releases are made by pushing a
 `vX.Y.Z` tag (see docs/building.md); the owner pushes and publishes.
 
-Two client toolchains are supported: MinGW-w64 (`Makefile`, used here) and
+Two Windows client toolchains are supported: MinGW-w64 (`Makefile`, used here) and
 MSVC (`Makefile.msvc`, NMAKE on Windows; it cannot be run here). When adding a
-source file, add it to **both** makefiles. Write portable C++17: guard
+Windows or common source file, add it to **both** makefiles. Write portable C++17: guard
 compiler-specific extensions with `#if`.
 
 Go is at `/usr/local/go/bin/go`; the Makefile finds it even if `PATH` lacks it.
@@ -50,7 +54,7 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
 ## Invariants (do not break)
 
 1. **A paster never uploads.** Keep every layer of the upload guard described in
-   docs/architecture.md. In particular `request()` in `client/src/net.cpp`
+   docs/architecture.md. In particular `request()` in `client/windows/net.cpp`
    must refuse non-GET verbs unless the locked mode is Copier, and the mode
    must stay write-once and not editable in the settings dialog after first
    setup.
@@ -58,8 +62,10 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
    HTTP logging goes through `redact_headers()` and `body_summary()` in
    `net.cpp`: clip IDs are shortened, auth tokens redacted, and clip bodies
    reduced to their size.
-3. **No third-party code** without the owner's approval. The client uses only
-   Win32/CNG/WinINet/WIC/DPAPI; the server uses only the Go standard library.
+3. **No third-party code** without the owner's approval. Approved client
+   dependencies are bundled zstd source for Windows and dynamically linked
+   system libcurl, libcrypto (OpenSSL) and libzstd on Linux. Preserve notices
+   and never commit dependency binaries. Server uses only the Go standard library.
 4. The server stays content-agnostic: it never decrypts and needs no crypto
    beyond TLS.
 5. **Proxy interception stays generic and manual.** The server marks every
@@ -67,16 +73,31 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
    follows redirects, never automates a proxy's confirmation page, and only
    opens the configured server URL in the browser. Never hard-code anything
    about a particular proxy (addresses, page names).
-6. Clipboard formats are allow-listed in `client/src/formats.cpp` (see
+6. Clipboard formats are allow-listed in `client/windows/formats.cpp` (see
    docs/protocol.md). Do not transfer arbitrary formats: handles, OLE
    embedding/link formats and "Internal" app formats do not survive a
    transfer. Files travel as their own entry kinds, not as formats.
-7. **Received file names are untrusted.** The paster writes files only below
+7. **Received file names are untrusted.** The Windows paster writes files only below
    `%TEMP%\net-clipboard\` and only after `valid_relative_path()` accepts
    every path (no `..`, drive letters, device names, ...). It marks them with
    `Zone.Identifier` (ZoneId=3) and deletes nothing outside that folder.
 
+   Linux writes directly below an existing user-selected directory, validating
+   paths and refusing symlinks. Only explicit --force may replace regular files.
+
 ## Decisions log
+
+- 2026-12-25: C++17 clients in client/common, client/windows and client/linux.
+  NCP4 replaces NCP3 with Zstandard level 3. Paths are strict UTF-8 with a
+  u16 byte length, slash separators and no normalization. Both clients apply
+  the same Windows component restrictions. Exercise Chinese paths both ways.
+- 2026-12-25: Linux CLI copy/paste (cf/pf) always mean files, cs/ps always
+  mean UTF-8 strings with LF/CRLF conversion. XDG config stores derived secrets
+  with mode 0600 in a 0700 directory. Mode is fixed at init and locked before
+  dispatch. Linux uses libcurl environment proxy conventions, no NTLM. No
+  Linux staging or execute bits. GitHub Actions builds native amd64 and arm64
+  CLIs. Support is based on system library compatibility, not distro identity.
+
 
 - 2026-12-10: Client is C++17 built with mingw-w64 (win32 thread model, so use
   Win32 threads, not `std::thread`), statically linked. The server is Go with

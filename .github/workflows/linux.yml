@@ -1,0 +1,40 @@
+name: Linux clients
+on: workflow_call
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Build both architectures against the same stable shared-library ABI.
+    container: debian:bookworm
+    steps:
+      - name: Install build and test dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git make g++ pkg-config \
+            libcurl4-openssl-dev libssl-dev libzstd-dev python3
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: Build and test native client
+        run: |
+          make -j2 check-cli
+          make e2e-cli
+          readelf -d build/net-clipboard | grep NEEDED
+          strip -o net-clipboard-linux-${{ matrix.arch }} build/net-clipboard
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.arch }}
+          path: net-clipboard-linux-${{ matrix.arch }}
+          if-no-files-found: error

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the tray icons in client/res/.
+"""Generate the tray icons in client/windows/res/.
 
 Pure Python, no third-party modules. Draws a clipboard with an up arrow
 (copier, blue) or down arrow (paster, green) at 16, 32 and 48 pixels. The
@@ -104,7 +104,7 @@ def write_ico(path, up, color):
 
 
 def main():
-    res = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "client", "res")
+    res = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "client", "windows", "res")
     write_ico(os.path.join(res, "copier.ico"), True, (0x1E, 0x6F, 0xD9, 255))
     write_ico(os.path.join(res, "paster.ico"), False, (0x1F, 0x9D, 0x55, 255))
     busy = (0xF0, 0x8C, 0x00, 255)
