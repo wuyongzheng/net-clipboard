@@ -1,4 +1,4 @@
-// Command net-clipboard-server stores one encrypted clip per ID in memory and
+// Command net-clipboard-server stores one encrypted clip per ID and
 // serves it over HTTP and/or HTTPS. See README.md and docs/protocol.md.
 package main
 
@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -30,10 +31,47 @@ func parseSize(s string) (int64, error) {
 		mult, t = 1<<30, t[:len(t)-1]
 	}
 	n, err := strconv.ParseInt(t, 10, 64)
-	if err != nil || n <= 0 {
+	if err != nil || n <= 0 || n > math.MaxInt64/mult {
 		return 0, fmt.Errorf("invalid size %q", s)
 	}
 	return n * mult, nil
+}
+
+func (l limits) validate(dir string) error {
+	if l.maxClip == math.MaxInt64 {
+		return fmt.Errorf("-max-clip too large") // need one extra byte for chunked uploads
+	}
+	if l.maxMemory < l.maxClip || l.maxTotal < l.maxMemory {
+		return fmt.Errorf("require -max-clip <= -max-memory <= -max-total")
+	}
+	if l.maxMemory < l.maxTotal && dir == "" {
+		return fmt.Errorf("-offload-dir is required when -max-memory is less than -max-total")
+	}
+	if l.maxEntries < 1 || l.maxEntries > 100000 {
+		return fmt.Errorf("-max-entries must be between 1 and 100000")
+	}
+	if l.maxAge < 0 {
+		return fmt.Errorf("-max-age must be nonnegative")
+	}
+	return nil
+}
+
+// Allow roughly 1 KiB per reachable entry for the index, FIFO, metadata
+// and free list. This is a planning estimate, not a reservation or RSS cap.
+func (l limits) bookkeeping() int64 {
+	return min(int64(l.maxEntries), l.maxTotal/minBlobSize) * 1024
+}
+
+func (l limits) logLimits() {
+	estimate := l.bookkeeping()
+	log.Printf("net-clipboard-server %s: max-clip=%d max-memory=%d max-total=%d max-entries=%d max-age=%s estimated-bookkeeping=%d bytes",
+		version, l.maxClip, l.maxMemory, l.maxTotal, l.maxEntries, l.maxAge, estimate)
+	if l.maxEntries > 10000 {
+		log.Printf("warning: -max-entries %d can slow allocation and require about %d KiB of bookkeeping", l.maxEntries, estimate/1024)
+	}
+	if estimate > l.maxMemory {
+		log.Printf("warning: estimated bookkeeping (%d KiB) exceeds -max-memory, which covers only resident blobs. Consider reducing -max-entries", estimate/1024)
+	}
 }
 
 func newServer(addr string, h http.Handler) *http.Server {
@@ -54,8 +92,15 @@ func main() {
 	certFile := flag.String("cert", "", "TLS certificate chain file (PEM), e.g. Let's Encrypt fullchain.pem")
 	keyFile := flag.String("key", "", "TLS private key file (PEM), e.g. Let's Encrypt privkey.pem")
 	maxClipS := flag.String("max-clip", "32M", "maximum size of one clip (K/M/G suffix allowed)")
-	maxTotalS := flag.String("max-total", "512M", "maximum total size of all clips; least recently used clips are evicted")
-	maxEntries := flag.Int("max-entries", 10000, "maximum number of clips; least recently used clips are evicted")
+	var maxMemory int64
+	flag.Func("max-memory", "maximum resident clip bytes (defaults to -max-total)", func(value string) error {
+		var err error
+		maxMemory, err = parseSize(value)
+		return err
+	})
+	maxTotalS := flag.String("max-total", "512M", "maximum combined clip bytes in memory and on disk, oldest uploads evicted first")
+	dir := flag.String("offload-dir", "", "directory for temporary storage, required if -max-memory < -max-total")
+	maxEntries := flag.Int("max-entries", 10000, "maximum number of clips (1-100000, allow about 1 KiB of bookkeeping per clip)")
 	maxAge := flag.Duration("max-age", 0, "expire clips after upload (e.g. 24h, 0 disables expiration)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Usage = func() {
@@ -92,17 +137,22 @@ func main() {
 	if err != nil {
 		fail("-max-total: %v", err)
 	}
-	if maxTotal < maxClip {
-		fail("-max-total must be at least -max-clip")
+	if maxMemory == 0 {
+		maxMemory = maxTotal
 	}
-	if *maxEntries < 1 {
-		fail("-max-entries must be at least 1")
+	l := limits{maxClip: maxClip, maxMemory: maxMemory, maxTotal: maxTotal, maxEntries: *maxEntries, maxAge: *maxAge}
+	if err := l.validate(*dir); err != nil {
+		fail("%v", err)
 	}
-
-	if *maxAge < 0 {
-		fail("-max-age must be nonnegative")
+	var file *os.File
+	if *dir != "" {
+		file, err = openOffload(*dir)
+		if err != nil {
+			fail("-offload-dir: %v", err)
+		}
 	}
-	store := NewStore(maxClip, maxTotal, *maxEntries, *maxAge)
+	l.logLimits()
+	store := NewStore(l, file)
 	if *maxAge > 0 {
 		go func() {
 			for range time.Tick(time.Minute) {
@@ -111,9 +161,6 @@ func main() {
 		}()
 	}
 	handler := logRequests(NewHandler(store))
-	log.Printf("net-clipboard-server %s: max-clip=%d max-total=%d max-entries=%d max-age=%s",
-		version, maxClip, maxTotal, *maxEntries, *maxAge)
-
 	errc := make(chan error, 2)
 	if *httpAddr != "" {
 		srv := newServer(*httpAddr, handler)

@@ -93,6 +93,16 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
 
 ## Decisions log
 
+- 2026-12-26: Server eviction is FIFO by upload, including memory-only mode.
+  Neither GET changes order. Optional `-offload-dir` and `-max-memory` use
+  one immediately unlinked Linux temporary file. `-max-total` covers both
+  tiers. Use exact contiguous first-fit allocation, coalescing, no compaction
+  or promotion. Keep encrypted metadata in RAM. Hold the store mutex through
+  positional I/O, release before network writes. Drop failed offloads and
+  retry each time. Warn above 10,000 entries or if estimated bookkeeping
+  exceeds resident capacity, reject above 100,000. See docs/server.md for
+  RAM estimates and Apache ProxyPass (prefix stripped by Apache).
+
 - 2026-12-26: One manually entered Clipboard key replaces username and
   password. Accept any nonempty UTF-8 line once, preserving case and spaces.
   No strength checks, recovery or fingerprint. Use fixed PBKDF2 salt

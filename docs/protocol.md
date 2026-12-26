@@ -32,15 +32,15 @@ the same primitives.
 |---|---|
 | `GET /` | `200`, a small HTML page "net-clipboard server is reachable" (for browsers: connectivity checks and proxy confirmations) |
 | `PUT /v1/clip/{id}` with the blob as body | `204`; `400` bad ID or invalid NCB2 framing; `413` larger than `-max-clip` (the server reads and discards up to 1 GB of an oversized body first, so the client receives the 413 instead of a connection reset) |
-| `GET /v1/clip/{id}` | `200` with the blob (`Cache-Control: no-store`); `404` if none |
+| `GET /v1/clip/{id}` | `200` with the blob (`Cache-Control: no-store`), `404` if none, `500` on a disk read error |
 | `GET /v1/clip/{id}/info` | `200` with just the encrypted metadata section, `404` if none |
 | other methods on `/v1/clip/{id}` | `405` |
 
 Both successful GETs set `Cache-Control: no-store`. With expiration enabled
 they include `X-Net-Clipboard-Expires` in decimal Unix seconds. This header
 is advisory and outside the authenticated blob. At or after the deadline
-both GETs return 404. Only a full download refreshes LRU recency. Neither
-request changes the deadline.
+both GETs return 404. Neither request changes the deadline or FIFO eviction order.
+A replacement counts as a new upload.
 
 Every response of the server, errors included, carries the header
 `X-Net-Clipboard: 1`. The server never redirects. The client turns off

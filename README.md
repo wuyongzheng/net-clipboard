@@ -18,7 +18,7 @@ folders. Linux supports named files and directories, plain text and binary
 pipelines. Both clients can check what's available without downloading the
 payload.
 
-The server holds one encrypted clip per clip ID in memory. The latest
+The server holds one encrypted clip per clip ID. The latest
 successful upload wins. You can fetch a clip repeatedly, including one you
 sent yourself. Transfers happen only when you request them.
 
@@ -36,9 +36,9 @@ expires clips 24 hours after upload.
 net-clipboard-server -https :443 -cert fullchain.pem -key privkey.pem -max-age 24h
 ```
 
-Omit `-max-age` for indefinite retention subject to memory limits and
+Omit `-max-age` for indefinite retention subject to storage limits and
 server restarts. For a local test, use `net-clipboard-server -http :8080`.
-See [server setup](docs/server.md) for deployment and limits.
+See [server setup](docs/server.md) for Apache ProxyPass, optional disk offloading and limits.
 
 ### Configure the clients
 

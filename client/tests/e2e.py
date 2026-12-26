@@ -1,4 +1,5 @@
 """Exercise the real CLI against a local server, optionally with Windows peers."""
+import http.client
 import json
 import re
 import os
@@ -59,14 +60,41 @@ def windows(*args):
 with ExitStack() as stack:
     root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
     log = stack.enter_context((build / "e2e-server.log").open("w"))
-    start(stack, [build / "net-clipboard-server", "-http", addr, "-max-age", "24h"], addr, log)
-    start(stack, [sys.executable, "-I", "client/tests/intercept_server.py", sys.argv[2]], intercept, log)
+    # Two independent incompressible uploads fit individually in RAM but
+    # force the first to disk. Restarting must lose both.
+    server_cmd = [build / "net-clipboard-server", "-http", addr]
+    offload = root / "offload"
+    offload.mkdir()
+    with ExitStack() as disk:
+        start(disk, server_cmd + ["-max-clip", "2K", "-max-memory", "2K", "-max-total", "4K",
+                                  "-offload-dir", offload, "-max-entries", "10001"], addr, log)
+        data = os.urandom(1280)
+        for role in ("first", "second"):
+            cli(role, "init", data=f"both\nhttp://{addr}\n{role}\n".encode())
+            cli(role, "cs", data=data if role == "first" else os.urandom(1280))
+        assert cli("first", "i", "-f", "revision")
+        assert cli("first", "ps") == data
+        assert not list(offload.iterdir())
+    startup = (build / "e2e-server.log").read_text()
+    assert "warning: -max-entries 10001" in startup
+    assert "warning: estimated bookkeeping (62 KiB) exceeds -max-memory" in startup
+    start(stack, server_cmd + ["-max-age", "24h"], addr, log)
+    cli("first", "ps", error=b"no clip", status=3)
+    cli("second", "ps", error=b"no clip", status=3)
+    start(stack, [sys.executable, "-I", "client/tests/intercept_server.py", sys.argv[2], sys.argv[1]], intercept, log)
+    browser = http.client.HTTPConnection(intercept, timeout=5)
+    browser.request("GET", "/netclip/")
+    response = browser.getresponse()
+    assert response.status == 200 and b"net-clipboard server is reachable" in response.read()
+    browser.close()
     for choice in (b"\n", b"unknown\n"):
         cli("unconfigured", "init", data=choice, error=b"choose copier, paster or both")
         assert not (root / "unconfigured/net-clipboard/config.ini").exists()
     cli("unconfigured", "init", data=f"both\nhttp://{addr}\n\n".encode(), error=b"clipboard key required")
+    prefixed = intercept + "/netclip/"
     for role in ("copier", "paster", "both"):
-        settings = f"{role}\nhttp://{addr}\n 测试 pässword \n".encode()
+        server = prefixed if role == "both" else addr
+        settings = f"{role}\nhttp://{server}\n 测试 pässword \n".encode()
         cli(role, "init", data=settings)
         cfg = root / role / "net-clipboard/config.ini"
         assert stat.S_IMODE(cfg.stat().st_mode) == 0o600
@@ -89,6 +117,7 @@ with ExitStack() as stack:
     cli("paster", "copy-string", error=b"cannot upload")
     cli("paster", "ps", error=b"no clip", status=3)
     cli("paster", "info", "--json", error=b"no clip", status=3)
+    cli("both", "info", error=b"no clip", status=3)
     cli("paster", "i", "-f", "unknown", error=b"valid field", status=2)
     cli("paster", "info", "--json", "-f", "files", error=b"Usage", status=2)
     for args in (("cf",), ("ps", "x"), ("cs", "a", "b"), ("pf", "a", "b"),
@@ -144,7 +173,7 @@ with ExitStack() as stack:
         windows("--interop", "text", addr)
         cli("both", "cs", data=msg)
         revision = cli("both", "i", "-f", "revision")
-        windows("--interop", "both", addr)
+        windows("--interop", "both", prefixed)
         assert cli("both", "i", "-f", "revision") != revision
         assert cli("both", "i", "-f", "formats") == b"Plain text\n"
         assert cli("both", "ps") == msg

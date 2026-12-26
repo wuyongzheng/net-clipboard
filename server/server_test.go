@@ -13,19 +13,23 @@ import (
 
 func id(c byte) string { return strings.Repeat(string(c), idLen) }
 
-func TestStoreLRU(t *testing.T) {
-	s := NewStore(10, 25, 3, 0)
+func memoryStore(clip, total int64, entries int, age time.Duration) *Store {
+	return NewStore(limits{maxClip: clip, maxMemory: total, maxTotal: total, maxEntries: entries, maxAge: age}, nil)
+}
+
+func TestStoreFIFO(t *testing.T) {
+	s := memoryStore(10, 25, 3, 0)
 	s.Put(id('a'), make([]byte, 10))
 	s.Put(id('b'), make([]byte, 10))
-	s.Get(id('a'), true) // a is now more recent than b
+	s.Get(id('a'), false) // fetching a must leave it oldest
 	if n := s.Put(id('c'), make([]byte, 10)); n != 1 {
 		t.Fatalf("evicted %d, want 1", n)
 	}
-	if got, _ := s.Get(id('b'), true); got != nil {
-		t.Fatal("b should have been evicted")
+	if got, _, _ := s.Get(id('a'), false); got != nil {
+		t.Fatal("a should have been evicted")
 	}
-	if got, _ := s.Get(id('a'), true); got == nil {
-		t.Fatal("a should still be present")
+	if got, _, _ := s.Get(id('b'), false); got == nil {
+		t.Fatal("b should still be present")
 	}
 	if st := s.Stats(); st.Entries != 2 || st.Bytes != 20 {
 		t.Fatalf("stats %+v", st)
@@ -33,10 +37,10 @@ func TestStoreLRU(t *testing.T) {
 }
 
 func TestStoreReplace(t *testing.T) {
-	s := NewStore(10, 100, 10, 0)
+	s := memoryStore(10, 100, 10, 0)
 	s.Put(id('a'), []byte("one"))
 	s.Put(id('a'), []byte("second"))
-	d, _ := s.Get(id('a'), true)
+	d, _, _ := s.Get(id('a'), false)
 	if string(d) != "second" {
 		t.Fatalf("got %q", d)
 	}
@@ -46,11 +50,11 @@ func TestStoreReplace(t *testing.T) {
 }
 
 func TestStoreMaxEntries(t *testing.T) {
-	s := NewStore(10, 1000, 2, 0)
+	s := memoryStore(10, 1000, 2, 0)
 	s.Put(id('a'), []byte("1"))
 	s.Put(id('b'), []byte("2"))
 	s.Put(id('c'), []byte("3"))
-	if got, _ := s.Get(id('a'), true); got != nil {
+	if got, _, _ := s.Get(id('a'), false); got != nil {
 		t.Fatal("a should have been evicted")
 	}
 }
@@ -72,7 +76,7 @@ func do(t *testing.T, h http.Handler, method, path string, body []byte) (int, []
 
 func TestHandler(t *testing.T) {
 	blob := testBlob(60)
-	h := NewHandler(NewStore(128, 1000, 10, 0))
+	h := NewHandler(memoryStore(128, 1000, 10, 0))
 	p := "/v1/clip/" + id('1')
 
 	if code, _, _ := do(t, h, "GET", p, nil); code != 404 {
@@ -131,7 +135,7 @@ func TestParseSize(t *testing.T) {
 // the size is announced in advance. (Go's client tolerates an early answer;
 // WinINet does not, which `make e2e` checks.)
 func TestOversizedUploadGets413(t *testing.T) {
-	srv := httptest.NewServer(NewHandler(NewStore(1000, 10000, 10, 0)))
+	srv := httptest.NewServer(NewHandler(memoryStore(1000, 10000, 10, 0)))
 	defer srv.Close()
 	for _, chunked := range []bool{false, true} {
 		var body io.Reader = bytes.NewReader(make([]byte, 4<<20))
@@ -161,7 +165,7 @@ func testBlob(n int) []byte {
 }
 
 func TestInfo(t *testing.T) {
-	s := NewStore(1024, 2048, 2, 0)
+	s := memoryStore(1024, 2048, 2, 0)
 	h := NewHandler(s)
 	p := "/v1/clip/" + id('a')
 	blob := testBlob(512)
@@ -181,13 +185,13 @@ func TestInfo(t *testing.T) {
 	}
 	s.Put(id('c'), blob)
 	if code, _, _ := do(t, h, "GET", p+"/info", nil); code != 404 {
-		t.Fatal("info refreshed LRU")
+		t.Fatal("info changed FIFO order")
 	}
 }
 
 func TestExpiration(t *testing.T) {
 	now := time.Unix(1700000000, 0)
-	s := NewStore(1024, 2048, 2, time.Hour)
+	s := memoryStore(1024, 2048, 2, time.Hour)
 	s.now = func() time.Time { return now }
 	h := NewHandler(s)
 	p := "/v1/clip/" + id('a')

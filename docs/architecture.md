@@ -304,11 +304,25 @@ and is not visible; its failures surface as WinINet error codes.
 
 `server/` is a Go program using only the standard library.
 
-- `store.go`: `map[id]*list.Element` plus `container/list` LRU, guarded by a
-  mutex. `Put` replaces and then evicts from the back while over `-max-total`
-  or `-max-entries`; it never evicts the entry just written. Full reads refresh recency. Metadata reads return a slice without
-  refreshing recency. Expiration is checked under the same mutex on read,
-  under capacity pressure and in an optional once-per-minute sweep.
+- `store.go` maps IDs to elements in two FIFO lists. All disk entries
+  precede all resident entries in upload order. Replacement starts a new
+  lifetime at the back of the memory queue. Before inserting, remove expired
+  entries and make room under the total byte and entry limits. Then offload
+  the oldest resident blobs until they fit. The common lifetime makes the
+  oldest entry the first to expire. Reads also check the deadline, and an
+  optional once-per-minute sweep removes expired clips.
+- `offload.go` manages a single immediately unlinked temporary file. An
+  offset-sorted slice tracks free regions in `[0, maxTotal)`. First fit
+  allocates the exact blob length. Freeing merges adjacent regions, so
+  at most N+1 regions remain free for N disk clips. If no region fits,
+  evict disk clips in FIFO order, checking only the newly merged region
+  after each eviction. There is no compaction or persistent index.
+- One mutex protects both queues, the index, counters and positional file
+  I/O. A full read takes an immutable snapshot before releasing the mutex,
+  using a fresh buffer for a disk blob. Network writes happen after unlock.
+  Disk latency can delay other store operations. Offloading copies only
+  the metadata into a separate allocation so info never reads disk or
+  retains the original blob. Reads never promote or reorder clips.
 - `handler.go`: routes using Go 1.22 method patterns (which produce 405
   automatically), the `X-Net-Clipboard` marker on every response, ID
   validation, body size limit, and request logging. An oversized body is
@@ -317,4 +331,5 @@ and is not visible; its failures surface as WinINet error codes.
 - `main.go`: flags; HTTP and/or HTTPS listeners sharing one store. The
   certificate is read only at start-up.
 
-Memory only, by design: restarting the server clears all clips.
+Restarting the server clears all clips. See [server storage and memory
+budgeting](server.md#storage-and-eviction).

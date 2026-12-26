@@ -52,8 +52,8 @@ net-clipboard info --json
 
 The default display uses local times. Each invocation fetches only encrypted
 metadata, at most 412 bytes of response body. No clipboard contents are
-previewed and no files are written. Inspecting the clip does not extend
-its lifetime or make it more recent for eviction.
+previewed and no files are written. Neither inspecting nor fetching a
+clip extends its lifetime or changes its place in the eviction queue.
 
 Use `--field NAME` or `-f NAME` for a newline-terminated value, or
 `--json` for one JSON object containing all fields. Arrays print one value

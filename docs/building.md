@@ -124,8 +124,9 @@ seconds.
 
 - `tools/test_version.py` uses a temporary repository to check tags,
   development builds, dirty files, release overrides and invalid tags.
-- `server/server_test.go`: LRU eviction, replacement, expiry, info framing, entry limit, HTTP
-  status codes, size suffix parsing.
+- `server/server_test.go` and `offload_test.go` cover FIFO eviction, replacement,
+  expiry, info framing, storage limits, HTTP responses, size suffixes, first-fit
+  allocation, disk failures and concurrent reads and replacements.
 - `client/tests/test_common.h` and `test_linux.cpp` cover Unicode, path
   validation, wire lengths, text conversion, compression, crypto and role locks.
   Linux, MinGW and MSVC read the same fixed encrypted and compressed
@@ -134,7 +135,8 @@ seconds.
 - `client/tests/e2e.py` uses isolated XDG directories and real client processes.
   It checks all three modes, type selection, directory merges, permissions,
   symlinks, overwrite policy, metadata sizes, script output, binary streams,
-  proxy handling, short downloads, failed writes to `/dev/full` and transfers of Chinese
+  proxy handling, a reverse proxy stripping `/netclip/`, short downloads,
+  failed writes to `/dev/full`, disk offloading and transfers of Chinese
   filenames and text between Linux and the Windows test program. In Both
   mode it checks reading back a sent clip and re-sending a staged file.
 - `client/tests/test_windows.cpp` (under wine):

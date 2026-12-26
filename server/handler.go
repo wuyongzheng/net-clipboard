@@ -9,13 +9,13 @@ import (
 	"time"
 )
 
-// MarkerHeader is set on every response of this server. Clients treat a
-// response without it as coming from something in between (a proxy's
-// redirect, warning or block page), see docs/protocol.md.
 // An oversized upload is read and discarded up to this size so that the
 // client receives the 413; beyond it the connection is closed.
 const maxDrain = 1 << 30
 
+// MarkerHeader is set on every response of this server. Clients treat a
+// response without it as coming from something in between (a proxy's
+// redirect, warning or block page), see docs/protocol.md.
 const MarkerHeader = "X-Net-Clipboard"
 
 const rootPage = `<!DOCTYPE html>
@@ -40,14 +40,16 @@ func validID(id string) bool {
 	return true
 }
 
-// NCB2 framing only. Each encrypted section includes a nonce and tag.
+// NCB2 framing only. Each section needs a nonce, tag and at least one byte.
+const sectionOverhead = 12 + 16
+const minBlobSize = 8 + 2*(sectionOverhead+1)
+
 func metadata(data []byte) []byte {
-	const overhead = 12 + 16
-	if len(data) < 8 || string(data[:4]) != "NCB2" {
+	if len(data) < minBlobSize || string(data[:4]) != "NCB2" {
 		return nil
 	}
 	n := int(binary.LittleEndian.Uint32(data[4:8]))
-	if n <= overhead || n > 512 || len(data) <= 8+n+overhead {
+	if n <= sectionOverhead || n > 512 || len(data) <= 8+n+sectionOverhead {
 		return nil
 	}
 	return data[8 : 8+n]
@@ -57,7 +59,7 @@ func metadata(data []byte) []byte {
 //
 //	GET  /             HTML page (for checks and proxy confirmations in a browser)
 //	PUT  /v1/clip/{id} store the request body as the clip for id
-//	GET  /v1/clip/{id}/info return only the encrypted metadata, without touching LRU
+//	GET  /v1/clip/{id}/info return only the encrypted metadata
 //	GET  /v1/clip/{id} return the clip for id, 404 if none
 func NewHandler(s *Store) http.Handler {
 	mux := http.NewServeMux()
@@ -72,13 +74,15 @@ func NewHandler(s *Store) http.Handler {
 			http.Error(w, "invalid id", http.StatusBadRequest)
 			return
 		}
-		data, expires := s.Get(id, !info)
+		data, expires, err := s.Get(id, info)
+		if err != nil {
+			log.Printf("warning: offload read failed, discarded one clip: %v", err)
+			http.Error(w, "storage read error", http.StatusInternalServerError)
+			return
+		}
 		if data == nil {
 			http.Error(w, "no clip", http.StatusNotFound)
 			return
-		}
-		if info {
-			data = metadata(data)
 		}
 		h := w.Header()
 		if !expires.IsZero() {
@@ -100,7 +104,14 @@ func NewHandler(s *Store) http.Handler {
 		var data []byte
 		var err error
 		if r.ContentLength <= s.maxClip {
-			data, err = io.ReadAll(io.LimitReader(r.Body, s.maxClip+1))
+			// Allocate once for ordinary clients. Avoid a huge speculative
+			// allocation for unusual server limits or an unknown length.
+			if r.ContentLength >= 0 && r.ContentLength <= 32<<20 {
+				data = make([]byte, r.ContentLength)
+				_, err = io.ReadFull(r.Body, data)
+			} else {
+				data, err = io.ReadAll(io.LimitReader(r.Body, s.maxClip+1))
+			}
 			if err != nil {
 				http.Error(w, "read error", http.StatusBadRequest)
 				return
@@ -119,7 +130,7 @@ func NewHandler(s *Store) http.Handler {
 		}
 		if n := s.Put(id, data); n > 0 {
 			st := s.Stats()
-			log.Printf("evicted %d clip(s); now %d clip(s), %d bytes", n, st.Entries, st.Bytes)
+			log.Printf("evicted %d clip(s); now %d clip(s), memory=%d disk=%d bytes", n, st.Entries, st.Resident, st.Bytes-st.Resident)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})

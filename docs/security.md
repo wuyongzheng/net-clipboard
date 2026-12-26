@@ -36,7 +36,7 @@ and has no record of their local modes.
   yours, but cannot forge one.** The notification shows when the clip was
   copied (e.g. "1 min ago"), so a stale clip is visible.
 - **The server has no access control.** Anyone can upload clips under
-  random IDs, which uses memory and can evict yours early. Anyone who knows
+  random IDs, which uses memory and optional disk space and can evict yours early. Anyone who knows
   your ID can also download or replace your encrypted blob. Clients reject
   unauthenticated data. Use firewall rules to limit access.
 
@@ -44,6 +44,12 @@ Using net-clipboard may be restricted by your employer's IT policy. Check
 before using it at work.
 
 ## Metadata and local files
+
+With [disk offloading](server.md#storage-and-eviction), the server writes
+encrypted blobs to temporary storage. Released regions may contain old
+ciphertext until overwritten. Unlinking a file does not securely erase its
+contents. Reverse proxy logs can expose full clip IDs. See the
+[Apache setup](server.md#apache-reverse-proxy).
 
 The clipboard information and the payload are separately encrypted.
 The server sees their sizes and whether you requested information or a
