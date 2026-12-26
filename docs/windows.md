@@ -141,9 +141,10 @@ Terminals that paste with Ctrl+Shift+V also need a manual paste.
 
 ## Troubleshooting
 
-If a "Cannot reach the net-clipboard server" dialog appears, the company
-proxy wants you to confirm or log in first: click **Open in browser**,
-confirm the proxy's page, then press the hotkey again.
+If the "Cannot reach the net-clipboard server" dialog appears, check the
+HTTP status and any redirect destination. **Open in browser** opens the
+configured server URL. Confirm access if prompted, then retry. Use
+**Settings** to correct the URL. See [connection troubleshooting](troubleshooting.md#cannot-reach-the-net-clipboard-server-dialog).
 
 For anything else, open the log from the tray menu (*Open log*). It omits
 clipboard content, passwords and keys. Review hostnames, filenames and network

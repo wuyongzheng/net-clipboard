@@ -180,7 +180,7 @@ bool start_job(Action action, bool paste = false, HWND target = nullptr) {
     auto j = new Job{};
     j->action = action;
     j->keys = g_keys;
-    j->url = clip_url(g_cfg.server, g_keys.id);
+    j->server = g_cfg.server;
     j->proxy = g_cfg.proxy;
     j->paste = paste;
     j->target = target;
@@ -236,20 +236,16 @@ void start_fetch(bool paste, HWND target) {
     start_job(Action::Fetch, paste, target);
 }
 
-// Shown when a proxy or the network answered instead of the server, typically
-// a proxy that wants the user to confirm access to an unfamiliar site in a
-// browser. Opens the configured server URL (never a URL from the response),
-// so the browser goes through the proxy's own flow and ends on the server's
-// root page.
-void show_intercepted_dialog(const std::string& err) {
+void open_settings();
+
+// Only the configured URL can be opened. The redirect is diagnostic text.
+void show_intercepted_dialog(const std::wstring& server, const Interception& response) {
     static bool showing = false;
     if (showing) return;
     showing = true;
-    std::wstring server = g_cfg.server;
-    std::wstring content = from_utf8(err) + L".\n\nYour proxy may want you to confirm access to the server in a "
-                           L"browser. Open " + server + L" in your browser, confirm if asked, then try again.";
-    const int kOpen = 100;
-    TASKDIALOG_BUTTON buttons[] = {{kOpen, L"Open in browser"}};
+    std::wstring content = interception_message(server, response);
+    const int kOpen = 100, kSettings = 101;
+    TASKDIALOG_BUTTON buttons[] = {{kOpen, L"Open in browser"}, {kSettings, L"Settings"}};
     TASKDIALOGCONFIG tdc{};
     tdc.cbSize = sizeof tdc;
     tdc.hInstance = g_inst;
@@ -273,10 +269,10 @@ void show_intercepted_dialog(const std::string& err) {
         std::wstring lower = server;
         for (auto& c : lower) c = (wchar_t)towlower(c);
         if (lower.rfind(L"http://", 0) == 0 || lower.rfind(L"https://", 0) == 0) {
-            log_info("opening %s in the browser", to_utf8(server).c_str());
+            log_info("opening the configured server in the browser");
             ShellExecuteW(nullptr, L"open", server.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }
-    }
+    } else if (pressed == kSettings) open_settings();
     showing = false;
 }
 
@@ -303,10 +299,12 @@ void on_job_done(Job* raw) {
     std::unique_ptr<Job> j(raw);
     g_busy = false;
     tray_update(false, std::string());
-    if (j->intercepted) {
-        notify(true, j->action == Action::Send ? "Send failed" : "Fetch failed", "The proxy or network answered instead of the server.");
-        log_error("%s failed after %lu ms: %s", j->action == Action::Send ? "send" : "fetch", (unsigned long)j->ms, j->err.c_str());
-        show_intercepted_dialog(j->err);
+    if (j->intercepted.status) {
+        const char* title = j->action == Action::Send ? "Send failed" :
+                            j->action == Action::Fetch ? "Fetch failed" : "Clipboard info failed";
+        notify(true, title, "The network returned an unexpected response.");
+        log_error("%s after %lu ms: %s", title, (unsigned long)j->ms, j->err.c_str());
+        show_intercepted_dialog(j->server, j->intercepted);
         return;
     }
     if (j->action == Action::Info) {

@@ -29,13 +29,17 @@ the clipboard. A server from 0.4 through 0.6 can stay in place.
 
 ## "Cannot reach the net-clipboard server" dialog
 
-Some corporate proxies stop the first visit to an unfamiliar site and
-redirect to a page where you must click "agree" (or log in). The program
-notices when something other than the server answers, and shows a dialog
-instead of failing with an obscure error. Click **Open in browser**: your
-server's URL opens, the proxy shows its page, you confirm, and the browser
-ends on "net-clipboard server is reachable". Then press the hotkey again.
-Proxies usually remember the confirmation for a few hours.
+Windows received a response without the server's `X-Net-Clipboard` header.
+The dialog shows the HTTP status and, for redirects, the destination
+when available. The client never follows redirects.
+
+1. Choose **Open in browser** to visit the configured server URL. Confirm
+   access if prompted, then retry the operation.
+2. Choose **Settings** to check the server URL. If HTTP redirects to HTTPS
+   on the same host, try the HTTPS URL suggested in the dialog.
+3. If you use a path such as `/netclip/`, check the
+   [reverse proxy configuration](server.md#apache-reverse-proxy). The browser's reachability
+   page can work even when API requests are redirected.
 
 ## Size limits
 

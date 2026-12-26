@@ -666,6 +666,49 @@ static void test_redact() {
     CHECK(r.find("Content-Length: 80\r\n") != std::string::npos);
     std::string longer(65, 'b');  // not an ID
     CHECK(redact_headers(longer) == longer);
+    CHECK(redact_headers("lOCATION:\t//user:secret@example.com/path?token=private#more\r\n") ==
+          "lOCATION:\t//example.com/path\r\n");
+}
+
+static void test_interception_message() {
+    const auto missing = std::wstring::npos;
+    for (const auto& server : {L"https://example.com", L"https://example.com/", L"http://example.com:8080/"}) {
+        auto msg = interception_message(server, {403, ""});
+        CHECK(msg.find(L"HTTP 403 Forbidden") != missing);
+        CHECK(msg.find(L"Redirected to") == missing && msg.find(L"reverse proxy") == missing);
+        CHECK(msg.find(L"confirm access") < msg.find(L"Check that the server URL"));
+        CHECK(msg.find(L"Check that the server URL is correct.") != missing);
+    }
+    auto msg = interception_message(L"http://example.com/netclip", {302, "https://example.com.other/login?x=secret"});
+    CHECK(msg.find(L"Redirected to: https://example.com.other/login") != missing);
+    CHECK(msg.find(L"secret") == missing && msg.find(L"require HTTPS") == missing);
+    CHECK(msg.find(L"reverse proxy") != missing);
+
+    std::string id(64, 'a');
+    msg = interception_message(L"http://example.com:80/netclip/",
+                               {301, "https://EXAMPLE.com/v1/clip/" + id + "/info?token=private#secret"});
+    CHECK(msg.find(L"HTTP 301 Moved Permanently") != missing);
+    CHECK(msg.find(L"aaaaaaaa.../info") != missing && msg.find(from_utf8(id)) == missing);
+    CHECK(msg.find(L"private") == missing && msg.find(L"secret") == missing);
+    CHECK(msg.find(L"confirm access") < msg.find(L"require HTTPS"));
+    CHECK(msg.find(L"reverse proxy") == missing);
+    CHECK(msg.find(L"server URL to https://example.com/netclip/") != missing);
+    msg = interception_message(L"http://example.com/", {308, "https://example.com:8443/other"});
+    CHECK(msg.find(L"server URL to https://example.com:8443/") != missing);
+    msg = interception_message(L"http://example.com", {301, "https://example.com/other"});
+    CHECK(msg.find(L"require HTTPS") != missing && msg.find(L"reverse proxy") == missing);
+    msg = interception_message(L"http://example.com/", {302, ""});
+    CHECK(msg.find(L"Redirected to") == missing && msg.find(L"require HTTPS") == missing);
+    msg = interception_message(L"https://example.com/", {307, "https://example.com/other"});
+    CHECK(msg.find(L"require HTTPS") == missing && msg.find(L"reverse proxy") == missing);
+    msg = interception_message(L"https://example.com/", {302, "/warning?token=private"});
+    CHECK(msg.find(L"Redirected to: /warning") != missing && msg.find(L"private") == missing);
+    CHECK(msg.find(L"require HTTPS") == missing);
+    msg = interception_message(L"http://example.com/", {302, "https://example.com:secret@other.example/confirm"});
+    CHECK(msg.find(L"secret") == missing && msg.find(L"require HTTPS") == missing);
+    CHECK(msg.find(L"Redirected to: https://other.example/confirm") != missing);
+    msg = interception_message(L"https://example.com/netclip/", {599, ""});
+    CHECK(msg.find(L"HTTP 599)") != missing && msg.find(L"reverse proxy") != missing);
 }
 
 static void e2e_round_trip(const ProxyOptions& proxy, const std::wstring& server) {
@@ -714,9 +757,22 @@ static void e2e_intercepted(const std::wstring& intercept_addr) {
     std::wstring url = clip_url(L"http://" + intercept_addr, k.id);
     Bytes got;
     std::string err;
-    CHECK(net_get_clip(direct, url, got, &err) == NetStatus::Intercepted);
+    Interception get, put;
+    CHECK(net_get_clip(direct, url, got, &err, nullptr, &get) == NetStatus::Intercepted);
+    CHECK(get.status == 302 && get.location.find("/warning") != std::string::npos);
     CHECK(err.find("HTTP 302") != std::string::npos);
-    CHECK(net_put_clip(direct, url, B("data"), &err) == NetStatus::Intercepted);
+    CHECK(net_put_clip(direct, url, B("data"), &err, &put) == NetStatus::Intercepted);
+    CHECK(put.status == 302 && put.location == get.location);
+    Job job{};
+    job.action = Action::Info;
+    job.server = L"http://" + intercept_addr;
+    job.proxy = direct;
+    job.keys = k;
+    run_job(&job, [](const std::string&) {});
+    CHECK(!job.ok && job.intercepted.status == 302);
+    auto msg = interception_message(job.server, job.intercepted);
+    CHECK(msg.find(L"HTTP 302 Found") != std::wstring::npos && msg.find(L"/warning") != std::wstring::npos);
+    CHECK(msg.find(L"private-test-token") == std::wstring::npos);
     printf("intercepted as expected: %s\n", err.c_str());
 }
 
@@ -837,6 +893,7 @@ int wmain(int argc, wchar_t** argv) {
         test_upload_guard();
         test_proxy_address();
         test_redact();
+        test_interception_message();
     } else {
         printf("usage: tests.exe [--e2e <server host:port> <log file> [<intercepting host:port>]]\n");
         return 2;

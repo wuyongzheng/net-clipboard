@@ -58,6 +58,24 @@ static bool starts_with_nocase(const std::string& s, const char* prefix) {
     return s.size() >= n && _strnicmp(s.c_str(), prefix, n) == 0;
 }
 
+// A Location can be absolute, scheme-relative or just a path. Never show
+// credentials, query parameters or fragments in the dialog or header log.
+static std::string display_url(const std::string& url) {
+    std::string s = url.substr(0, url.find_first_of("?#"));
+    size_t start = 0;
+    if (starts_with_nocase(s, "https://")) start = 8;
+    else if (starts_with_nocase(s, "http://")) start = 7;
+    else if (s.compare(0, 2, "//") == 0) start = 2;
+    else if (s.find(':') < s.find('/')) return "<redacted>";
+    if (start) {
+        size_t at = s.rfind('@', s.find('/', start));
+        if (at != std::string::npos) s.erase(start, at + 1 - start);
+    }
+    for (unsigned char c : s)
+        if (c < 32 || c == 127 || c == '\\') return "<redacted>";
+    return s.empty() && !url.empty() ? "<redacted>" : shorten_ids(s);
+}
+
 std::string redact_headers(const std::string& raw) {
     static const char* auth_headers[] = {"authorization:", "proxy-authorization:", "www-authenticate:",
                                          "proxy-authenticate:"};
@@ -69,6 +87,10 @@ std::string redact_headers(const std::string& raw) {
         pos = eol == std::string::npos ? raw.size() : eol + 1;
         bool cr = !line.empty() && line.back() == '\r';
         if (cr) line.pop_back();
+        if (starts_with_nocase(line, "location:")) {
+            size_t value = line.find_first_not_of(" \t", strlen("location:"));
+            if (value != std::string::npos) line = line.substr(0, value) + display_url(line.substr(value));
+        }
         for (const char* h : auth_headers) {
             if (!starts_with_nocase(line, h)) continue;
             // "Name: Scheme token" -> "Name: Scheme <redacted N chars>"
@@ -207,7 +229,7 @@ struct Response {
     DWORD status = 0;
     uint64_t expires = 0;
     bool from_server = false;  // carries the marker header
-    std::string location;      // Location header of a redirect, for the log
+    std::string location;      // Location header of a redirect
     Bytes body;
 };
 
@@ -293,7 +315,8 @@ bool request(const ProxyOptions& proxy, const wchar_t* verb, const std::wstring&
         }
         resp.status = code;
         resp.from_server = has_marker(req.h);
-        resp.location = code >= 300 && code < 400 ? query_string(req.h, HTTP_QUERY_LOCATION) : std::string();
+        bool redirect = code >= 300 && code < 400;
+        resp.location = redirect ? query_string(req.h, HTTP_QUERY_LOCATION) : std::string();
         std::string read_err;
         bool clip = is_get && code == 200 && resp.from_server;
         if (info && clip) {
@@ -307,12 +330,17 @@ bool request(const ProxyOptions& proxy, const wchar_t* verb, const std::wstring&
         }
         size_t limit = info && clip ? kMaxInfo + kSectionOverhead : kMaxResponse;
         bool read_ok = read_all(req.h, resp.body, limit, clip ? progress : nullptr, &read_err);
+        // Redirect pages often repeat the entire Location, including its query.
+        std::string summary;
+        if (!read_ok) summary = "read failed: " + read_err;
+        else if (redirect) summary = "(redirect body omitted)";
+        else summary = body_summary(resp.body, clip);
         log_info("HTTP exchange %d (%lu ms):\r\n  request headers:%s\r\n  request body: %s\r\n  response headers:%s"
                  "\r\n  response body: %s",
                  attempt, (unsigned long)(GetTickCount() - start),
                  indent(query_string(req.h, HTTP_QUERY_RAW_HEADERS_CRLF | HTTP_QUERY_FLAG_REQUEST_HEADERS)).c_str(),
                  req_body.c_str(), indent(query_string(req.h, HTTP_QUERY_RAW_HEADERS_CRLF)).c_str(),
-                 read_ok ? body_summary(resp.body, clip).c_str() : ("read failed: " + read_err).c_str());
+                 summary.c_str());
         if (!read_ok) {
             if (err) *err = read_err;
             return false;
@@ -325,7 +353,7 @@ bool request(const ProxyOptions& proxy, const wchar_t* verb, const std::wstring&
             log_error("response did not come from the net-clipboard server (HTTP %lu%s%s): proxy or network "
                       "interception",
                       (unsigned long)code, resp.location.empty() ? "" : ", Location: ",
-                      shorten_ids(resp.location).c_str());
+                      display_url(resp.location).c_str());
         return true;
     }
 }
@@ -344,8 +372,9 @@ std::string http_error(DWORD status, const Bytes& resp, const ProxyOptions& prox
 
 
 // Classifies a response that is not the expected success.
-NetStatus failure(const Response& r, const ProxyOptions& proxy, std::string* err) {
+NetStatus failure(const Response& r, const ProxyOptions& proxy, std::string* err, Interception* intercepted) {
     if (!r.from_server && r.status != 407) {
+        if (intercepted) *intercepted = {static_cast<unsigned>(r.status), r.location};
         if (err)
             *err = "the network or proxy answered instead of the net-clipboard server (HTTP " +
                    std::to_string(r.status) + ")";
@@ -355,9 +384,101 @@ NetStatus failure(const Response& r, const ProxyOptions& proxy, std::string* err
     return NetStatus::Failed;
 }
 
+// Use local descriptions, never arbitrary status text from the response.
+const wchar_t* status_description(unsigned status) {
+    switch (status) {
+        case 200: return L" OK";
+        case 201: return L" Created";
+        case 202: return L" Accepted";
+        case 204: return L" No Content";
+        case 206: return L" Partial Content";
+        case 300: return L" Multiple Choices";
+        case 301: return L" Moved Permanently";
+        case 302: return L" Found";
+        case 303: return L" See Other";
+        case 304: return L" Not Modified";
+        case 307: return L" Temporary Redirect";
+        case 308: return L" Permanent Redirect";
+        case 400: return L" Bad Request";
+        case 401: return L" Unauthorized";
+        case 403: return L" Forbidden";
+        case 404: return L" Not Found";
+        case 405: return L" Method Not Allowed";
+        case 406: return L" Not Acceptable";
+        case 408: return L" Request Timeout";
+        case 409: return L" Conflict";
+        case 410: return L" Gone";
+        case 411: return L" Length Required";
+        case 412: return L" Precondition Failed";
+        case 413: return L" Content Too Large";
+        case 414: return L" URI Too Long";
+        case 415: return L" Unsupported Media Type";
+        case 416: return L" Range Not Satisfiable";
+        case 417: return L" Expectation Failed";
+        case 421: return L" Misdirected Request";
+        case 422: return L" Unprocessable Content";
+        case 426: return L" Upgrade Required";
+        case 429: return L" Too Many Requests";
+        case 431: return L" Request Header Fields Too Large";
+        case 451: return L" Unavailable For Legal Reasons";
+        case 500: return L" Internal Server Error";
+        case 501: return L" Not Implemented";
+        case 502: return L" Bad Gateway";
+        case 503: return L" Service Unavailable";
+        case 504: return L" Gateway Timeout";
+        case 505: return L" HTTP Version Not Supported";
+        case 511: return L" Network Authentication Required";
+        default: return L"";
+    }
+}
+
+// Compare hostnames independently of ports. Keep the configured base path
+// in the suggestion, never the redirected API path or a confirmation page.
+std::wstring https_suggestion(const std::wstring& server, const std::wstring& destination) {
+    if (_wcsnicmp(server.c_str(), L"http://", 7) || _wcsnicmp(destination.c_str(), L"https://", 8)) return {};
+    wchar_t source[256]{}, target[256]{};
+    URL_COMPONENTSW parts{};
+    parts.dwStructSize = sizeof parts;
+    parts.lpszHostName = source;
+    parts.dwHostNameLength = ARRAYSIZE(source);
+    if (!InternetCrackUrlW(server.c_str(), 0, 0, &parts) || !*source) return {};
+    parts.lpszHostName = target;
+    parts.dwHostNameLength = ARRAYSIZE(target);
+    if (!InternetCrackUrlW(destination.c_str(), 0, 0, &parts) || _wcsicmp(source, target)) return {};
+    std::wstring url = L"https://";
+    if (wcschr(source, L':') && source[0] != L'[') url += L"[" + std::wstring(source) + L"]";
+    else url += source;
+    if (parts.nPort != INTERNET_DEFAULT_HTTPS_PORT) url += L":" + std::to_wstring(parts.nPort);
+    size_t path = server.find(L'/', 7);
+    if (path != std::wstring::npos) url += server.substr(path);
+    return url;
+}
+
 }  // namespace
 
-NetStatus net_put_clip(const ProxyOptions& proxy, const std::wstring& url, const Bytes& blob, std::string* err) {
+std::wstring interception_message(const std::wstring& server, const Interception& response) {
+    std::wstring base = from_utf8(display_url(to_utf8(server)));
+    std::wstring text = L"The network returned an unexpected response (HTTP " + std::to_wstring(response.status) +
+                        status_description(response.status) + L").\n\nServer: " + base;
+    std::wstring suggestion;
+    if (response.status >= 300 && response.status < 400 && !response.location.empty()) {
+        std::wstring destination = from_utf8(display_url(response.location));
+        suggestion = https_suggestion(base, destination);
+        if (destination.size() > 160) destination = destination.substr(0, 157) + L"...";
+        text += L"\nRedirected to: " + destination;
+    }
+    text += L"\n\n1. Open the server in your browser, confirm access if prompted, then try again.\n\n2. ";
+    if (!suggestion.empty())
+        return text + L"This server appears to require HTTPS. In Settings, try changing the server URL to " + suggestion;
+    size_t scheme = base.find(L"://");
+    size_t path = scheme == std::wstring::npos ? std::wstring::npos : base.find(L'/', scheme + 3);
+    if (path != std::wstring::npos && base.find_first_not_of(L'/', path) != std::wstring::npos)
+        return text + L"Check that the server URL and reverse proxy configuration are correct.";
+    return text + L"Check that the server URL is correct.";
+}
+
+NetStatus net_put_clip(const ProxyOptions& proxy, const std::wstring& url, const Bytes& blob, std::string* err,
+                       Interception* intercepted) {
     if (!can_send(net_locked_mode())) {
         log_error("REFUSED upload: this program is in %s mode", mode_name(net_locked_mode()));
         if (err) *err = "refused: upload is disabled in this mode";
@@ -372,11 +493,11 @@ NetStatus net_put_clip(const ProxyOptions& proxy, const std::wstring& url, const
                    ") as too large for its limit; the server's limit is set with -max-clip";
         return NetStatus::Failed;
     }
-    return failure(r, proxy, err);
+    return failure(r, proxy, err, intercepted);
 }
 
 NetStatus net_get_clip(const ProxyOptions& proxy, const std::wstring& url, Bytes& blob, std::string* err,
-                       const NetProgress& progress) {
+                       const NetProgress& progress, Interception* intercepted) {
     if (!can_fetch(net_locked_mode())) {
         if (err) *err = "refused: fetch is disabled in this mode";
         return NetStatus::Failed;
@@ -391,18 +512,18 @@ NetStatus net_get_clip(const ProxyOptions& proxy, const std::wstring& url, Bytes
         if (err) *err = "no clip found for this clipboard key";
         return NetStatus::NotFound;
     }
-    return failure(r, proxy, err);
+    return failure(r, proxy, err, intercepted);
 }
 
 NetStatus net_get_info(const ProxyOptions& proxy, const std::wstring& url, const Keys& keys,
-                       ClipInfo& info, std::string* err) {
+                       ClipInfo& info, std::string* err, Interception* intercepted) {
     Response r;
     if (!request(proxy, L"GET", url + L"/info", nullptr, r, err, nullptr, true)) return NetStatus::Failed;
     if (r.from_server && r.status == 404) {
         if (err) *err = "No clip available. It may have expired.";
         return NetStatus::NotFound;
     }
-    if (!r.from_server || r.status != 200) return failure(r, proxy, err);
+    if (!r.from_server || r.status != 200) return failure(r, proxy, err, intercepted);
     if (!decrypt_info(keys, r.body, info, err)) return NetStatus::Failed;
     info.expires = r.expires;
     return NetStatus::Ok;

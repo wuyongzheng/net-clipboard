@@ -223,26 +223,19 @@ twice. With `windows_auth` off, or with no proxy, the request uses
 `INTERNET_FLAG_NO_AUTH`, so no challenge is answered and a 407 is reported to
 the user.
 
-### Interception (proxy confirmation pages)
+### Unexpected HTTP responses
 
-Some proxies answer the first request to an unfamiliar site with a redirect
-to a page where the user must click "agree". The client deliberately does not
-automate this:
+Windows sends requests with `INTERNET_FLAG_NO_AUTO_REDIRECT`. A response
+without the server's `X-Net-Clipboard` header (except 407) becomes
+`NetStatus::Intercepted`. The job carries the HTTP status, any redirect
+destination and the original server setting to the UI.
 
-1. `net.cpp` sends requests with `INTERNET_FLAG_NO_AUTO_REDIRECT`. A response
-   without the server's `X-Net-Clipboard` header (other than 407) becomes
-   `NetStatus::Intercepted`. The log line includes the status and any
-   `Location`.
-2. `main.cpp` (`show_intercepted_dialog`) shows a TaskDialog with *Open in
-   browser*. This opens the **server URL from the settings**, never a URL
-   from the response, so nothing injected on the network path gets opened.
-   The browser goes through the proxy's flow and ends on the server's root
-   page.
-3. The user retries with the hotkey. There is no automatic retry, because the
-   paste target may have changed by then.
-
-Only one such dialog is shown at a time. Detection is generic: no proxy
-addresses or page names are in the code.
+`show_intercepted_dialog` offers **Open in browser**, **Settings** and
+**Close**. Only the configured server URL can be opened. A same-host
+HTTP-to-HTTPS redirect suggests HTTPS with the configured base path.
+Otherwise, only a URL with a non-root path prompts a reverse proxy check.
+The user retries manually because the paste target may have changed.
+Only one warning dialog is shown at a time.
 
 ### Configuration file
 
@@ -288,8 +281,10 @@ their saved credentials. See [upgrading the clients](troubleshooting.md#upgradin
   exchange.
 
 Body summaries never include clip data: request bodies and 200 GET responses
-carrying the server's marker header are logged as just their size. Other response bodies are logged if they look
-like text, up to 1 KB, because proxy error pages explain failures.
+carrying the server's marker header are logged as just their size.
+Redirect bodies are omitted because they can repeat the destination URL.
+The dialog and log strip credentials, queries and fragments from redirect
+URLs. Other text responses are logged up to 1 KB.
 
 `redact_headers()` shortens every 64-hex-character run (clip ID) to 8
 characters and replaces the token in `Authorization`, `Proxy-Authorization`,

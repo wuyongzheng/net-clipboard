@@ -238,5 +238,9 @@ with ExitStack() as stack:
         output.unlink()
         cli("paster", "paste", cwd=dest)
         assert output.read_bytes() == data
-        windows("--e2e", addr, str(PureWindowsPath(os.path.relpath(build / "e2e-client.log"))), intercept)
+        client_log = build / "e2e-client.log"
+        client_log.write_bytes(b"")
+        windows("--e2e", addr, str(PureWindowsPath(os.path.relpath(client_log))), intercept)
+        trace = client_log.read_bytes()
+        assert b"/warning" in trace and b"private-test-token" not in trace
     print("End-to-end tests passed", "(including Windows)" if wine else "(Linux)")

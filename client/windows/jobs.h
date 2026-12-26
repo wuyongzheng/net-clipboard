@@ -2,6 +2,7 @@
 #include "config.h"
 #include "files.h"
 #include "info.h"
+#include "net.h"
 
 // The UI fills in the request before starting the worker. It reads results
 // only after the worker posts WM_APP_DONE.
@@ -10,7 +11,7 @@ enum class Action { Send, Fetch, Info };
 struct Job {
     Action action;
     Keys keys;
-    std::wstring url;
+    std::wstring server;
     ProxyOptions proxy;
     // Fetch options
     bool paste = false;
@@ -20,7 +21,7 @@ struct Job {
     ClipInfo info;
     std::string description;
     bool ok = false;
-    bool intercepted = false;  // a proxy or the network answered instead of the server
+    Interception intercepted;
     std::string fail_title;    // notification title on failure; default "Send/Fetch failed"
     std::string err;
     Payload payload;

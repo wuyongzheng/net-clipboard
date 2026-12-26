@@ -42,7 +42,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"NCB2")
             self.close_connection = True
-        elif self.path == "/warning":
+        elif self.path.split("?", 1)[0] == "/warning":
             body = b"<html><body>Please confirm access. <button>Agree</button></body></html>"
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
@@ -52,10 +52,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             length = int(self.headers.get("Content-Length") or 0)
             self.rfile.read(length)
+            location = "/warning?token=private-test-token"
+            body = f'<a href="{location}">Continue</a>'.encode()
             self.send_response(302)
-            self.send_header("Location", "/warning")
-            self.send_header("Content-Length", "0")
+            self.send_header("Location", location)
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
+            self.wfile.write(body)
 
     do_GET = reply
     do_PUT = reply

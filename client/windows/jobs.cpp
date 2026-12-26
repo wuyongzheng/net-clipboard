@@ -44,24 +44,22 @@ void run_send(Job* j, const StatusFn& set_status) {
     p.entries.clear();
     log_info("sending %s, %s encrypted", j->description.c_str(), format_size(blob.size()).c_str());
     set_status("Uploading " + format_size(blob.size()));
-    NetStatus st = net_put_clip(j->proxy, j->url, blob, &j->err);
-    j->ok = st == NetStatus::Ok;
-    j->intercepted = st == NetStatus::Intercepted;
+    j->ok = net_put_clip(j->proxy, clip_url(j->server, j->keys.id), blob, &j->err, &j->intercepted) == NetStatus::Ok;
 }
 
 void run_fetch(Job* j, const StatusFn& set_status) {
     set_status("Downloading");
     Bytes blob;
     DWORD last = 0;
-    NetStatus st = net_get_clip(j->proxy, j->url, blob, &j->err, [&last, &set_status](uint64_t done, uint64_t total) {
+    auto progress = [&last, &set_status](uint64_t done, uint64_t total) {
         DWORD now = GetTickCount();
         if (done && now - last < 200) return;
         last = now;
         std::string status = "Downloading " + format_size(done);
         if (total) status += " of " + format_size(total) + " (" + std::to_string(done * 100 / total) + "%)";
         set_status(status);
-    });
-    j->intercepted = st == NetStatus::Intercepted;
+    };
+    NetStatus st = net_get_clip(j->proxy, clip_url(j->server, j->keys.id), blob, &j->err, progress, &j->intercepted);
     if (st != NetStatus::Ok) return;
     set_status("Decrypting");
     if (!decode_clip(j->keys, blob, j->payload, &j->err)) return;
@@ -86,9 +84,9 @@ void run_job(Job* j, const StatusFn& set_status) {
         case Action::Fetch: run_fetch(j, set_status); break;
         case Action::Info: {
             set_status("Checking clipboard info");
-            NetStatus st = net_get_info(j->proxy, j->url, j->keys, j->info, &j->err);
+            NetStatus st = net_get_info(j->proxy, clip_url(j->server, j->keys.id), j->keys, j->info,
+                                        &j->err, &j->intercepted);
             j->ok = st == NetStatus::Ok;
-            j->intercepted = st == NetStatus::Intercepted;
             break;
         }
     }

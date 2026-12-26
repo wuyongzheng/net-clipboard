@@ -42,8 +42,16 @@ enum class NetStatus {
     Intercepted,  // the response did not come from the server; see *err
 };
 
+// Optional details for the Windows warning dialog, set on Intercepted.
+struct Interception {
+    unsigned status = 0;
+    std::string location;  // for display only
+};
+std::wstring interception_message(const std::wstring& server, const Interception& response);
+
 // PUT the blob. Refused unless the locked mode is Copier or Both.
-NetStatus net_put_clip(const ProxyOptions& proxy, const std::wstring& url, const Bytes& blob, std::string* err);
+NetStatus net_put_clip(const ProxyOptions& proxy, const std::wstring& url, const Bytes& blob, std::string* err,
+                       Interception* intercepted = nullptr);
 
 // Download progress: bytes received so far and the expected total (0 if
 // unknown). Called on the calling thread.
@@ -51,7 +59,7 @@ using NetProgress = std::function<void(uint64_t done, uint64_t total)>;
 
 // GET the blob in Paster or Both mode.
 NetStatus net_get_clip(const ProxyOptions& proxy, const std::wstring& url, Bytes& blob, std::string* err,
-                       const NetProgress& progress = nullptr);
+                       const NetProgress& progress = nullptr, Interception* intercepted = nullptr);
 
 // Writes the proxy configuration in effect to the log.
 void net_log_proxy_settings(const ProxyOptions& proxy);
@@ -62,4 +70,4 @@ std::string redact_headers(const std::string& raw);
 
 struct ClipInfo;
 NetStatus net_get_info(const ProxyOptions& proxy, const std::wstring& url, const Keys& keys,
-                       ClipInfo& info, std::string* err);
+                       ClipInfo& info, std::string* err, Interception* intercepted = nullptr);
