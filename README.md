@@ -38,7 +38,7 @@ net-clipboard-server -https :443 -cert fullchain.pem -key privkey.pem -max-age 2
 
 Omit `-max-age` for indefinite retention subject to storage limits and
 server restarts. For a local test, use `net-clipboard-server -http :8080`.
-See [server setup](docs/server.md) for Apache ProxyPass, optional disk offloading and limits.
+See [server setup](docs/server.md) for storage limits and optional disk offloading.
 
 ### Configure the clients
 

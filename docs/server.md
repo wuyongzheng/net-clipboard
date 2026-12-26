@@ -45,48 +45,20 @@ responses (the client detects a modified clip and refuses it).
 The server logs one line per request to stderr (no clip content, and only the
 first 8 characters of the clip ID).
 
-## Apache reverse proxy
+### Apache reverse proxy
 
-For an existing Apache HTTPS site, start the Go server on loopback only.
-Apache handles TLS and certificate renewal.
-
-```sh
-net-clipboard-server -http 127.0.0.1:8080
-```
-
-With `mod_proxy` and `mod_proxy_http` enabled, put these directives in the
-HTTPS virtual host, before any broader proxy mapping.
+Run `net-clipboard-server -http 127.0.0.1:8080` and add these lines to the
+HTTPS virtual host with `mod_proxy` and `mod_proxy_http` enabled.
 
 ```apache
 ProxyPass        "/netclip/" "http://127.0.0.1:8080/"
 ProxyPassReverse "/netclip/" "http://127.0.0.1:8080/"
 ```
 
-Set both clients' server URL to `https://example.com/netclip/`. Keep the
-trailing slash for the Windows browser check. That URL should show the
-reachability page. Apache strips `/netclip/` so the backend receives
-`/v1/clip/{id}` and `/v1/clip/{id}/info` at its usual paths. Clients never
-follow redirects, so use HTTPS directly even if port 80 redirects to 443.
-
-Allow GET and PUT, including uploads up to the configured clip limit.
-Keep `ProxyErrorOverride Off` (the default) and pass through
-`X-Net-Clipboard` on errors as well as successes, and
-`X-Net-Clipboard-Expires` when present.
-
-**Protect clip IDs in Apache logs.** Standard request logs include the
-full path. Exclude these requests from every access log that records URLs,
-or use a format without request paths. For example, adapt the existing
-`CustomLog` directive in the virtual host, keeping your log destination and
-format. Adding a second log leaves the original logging in effect.
-
-```apache
-SetEnvIf Request_URI "^/netclip/" netclip_request
-CustomLog logs/access_log combined env=!netclip_request
-```
-
-See Apache's [ProxyPass](https://httpd.apache.org/docs/2.4/mod/mod_proxy.html#proxypass)
-and [conditional logging](https://httpd.apache.org/docs/2.4/logs.html#conditional)
-documentation.
+Keep the trailing slashes. Set the client URL to `https://example.com/netclip/`
+because clients never follow redirects. Allow GET and PUT, preserve
+`X-Net-Clipboard` even on errors, and omit request paths from access logs
+to keep clip IDs private.
 
 ## Storage and eviction
 
@@ -157,20 +129,6 @@ Both successful reads include the deadline as Unix seconds in
 `X-Net-Clipboard-Expires` when configured. Reading never extends the
 lifetime. Both reads leave the upload order unchanged.
 
-## Example: systemd behind Apache
-
-Use the following `[Service]` section with the unit below when Apache
-handles HTTPS. systemd creates the writable cache directory for the
-dynamic service user.
-
-```ini
-[Service]
-DynamicUser=yes
-CacheDirectory=net-clipboard
-ExecStart=/usr/local/bin/net-clipboard-server -http 127.0.0.1:8080 -max-memory 128M -max-total 4G -offload-dir /var/cache/net-clipboard
-Restart=on-failure
-```
-
 ## Example: systemd with Let's Encrypt
 
 `/etc/systemd/system/net-clipboard.service`:
@@ -194,6 +152,9 @@ WantedBy=multi-user.target
 ```
 
 `LoadCredential` lets the unprivileged service read the root-only key files.
+For disk offloading, add `CacheDirectory=net-clipboard` under `[Service]`
+to create the writable directory used in the [storage example](#storage-and-eviction).
+
 The certificate is read at start, so restart the service after renewal, e.g.
 with `/etc/letsencrypt/renewal-hooks/deploy/net-clipboard.sh`:
 
