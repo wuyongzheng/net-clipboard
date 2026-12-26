@@ -1,25 +1,30 @@
 # Protocol
 
-Versions 0.4 through 0.6 use NCB2, NCM1 and NCP5. Client modes never travel
-on the wire. Both mode uses the same ID for uploads, downloads and info.
-One successful upload replaces the shared clip for all clients. When
-upgrading from before 0.4, upgrade the clients and server together and
-copy again. The credential derivation is unchanged.
+The HTTP API, key derivation, blob, metadata and payload each have an
+independent version. The software release tag does not determine any of
+them. Client modes never travel on the wire. All operations use the same
+clip ID. One successful upload replaces the shared clip for all clients.
+
+Clients using the single clipboard key can share a server with clients
+from 0.4 through 0.6. Those clients use different key derivation and
+cannot join the same clipboard through setup. To switch, see
+[upgrading the clients](troubleshooting.md#upgrading-the-clients).
 
 ## Key derivation (client only)
 
 ```
-salt   = "net-clipboard/v1/" || UTF-8(username)
-master = PBKDF2-HMAC-SHA256(UTF-8(password), salt, 600000 iterations, 32 bytes)
+salt   = "net-clipboard/v2"
+master = PBKDF2-HMAC-SHA256(UTF-8(clipboard_key), salt, 600000 iterations, 32 bytes)
 id     = HMAC-SHA256(master, "id")     32 bytes, sent as 64 lowercase hex chars
 key    = HMAC-SHA256(master, "enc")    32 bytes, AES-256-GCM key, never sent
 ```
 
-The clients trim leading and trailing whitespace from usernames during
-setup and preserve password whitespace. Windows stores `DPAPI(id || key)`
-in the INI, Linux stores `id || key` in a private 0600 file. Both use hex
-and neither stores the password. CNG on Windows and OpenSSL on Linux
-implement the same primitives.
+The clipboard key is a nonempty line of UTF-8 text. Clients preserve case
+and whitespace without Unicode normalization. The salt is the literal ASCII
+string without a terminating NUL. Windows stores `DPAPI(id || key)` in the
+INI. Linux stores `id || key` in a private 0600 file. Both use hex and
+discard the entered key. CNG on Windows and OpenSSL on Linux implement
+the same primitives.
 
 ## HTTP API
 
@@ -49,7 +54,8 @@ particular proxy is hard-coded.
 in the client may contain a path prefix; the client appends `/v1/clip/{id}`.
 
 There is no authentication: knowing the ID is the capability to read or
-replace the clip, and the ID is as hard to guess as the password.
+replace the encrypted blob. Clients require the encryption key to read
+the contents or create a valid new clip.
 
 ## Blob (what the server stores)
 

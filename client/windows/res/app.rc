@@ -1,6 +1,6 @@
 #include <windows.h>
 #include "resource.h"
-#include "version.h"
+#include "nc_version.h"
 
 101 RCDATA "THIRD-PARTY-NOTICES.txt"
 102 RCDATA "LICENSE"
@@ -14,7 +14,7 @@ IDI_PASTER_BUSY ICON "paster_busy.ico"
 IDI_BOTH ICON "both.ico"
 IDI_BOTH_BUSY ICON "both_busy.ico"
 
-IDD_SETTINGS DIALOGEX 0, 0, 280, 290
+IDD_SETTINGS DIALOGEX 0, 0, 280, 272
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "net-clipboard settings"
 FONT 8, "MS Shell Dlg 2"
@@ -26,29 +26,27 @@ BEGIN
     LTEXT           "", IDC_MODE_NOTE, 14, 57, 252, 10
     LTEXT           "&Server URL:", -1, 7, 82, 62, 8
     EDITTEXT        IDC_SERVER, 72, 80, 201, 12, ES_AUTOHSCROLL | WS_GROUP
-    LTEXT           "&Username:", -1, 7, 100, 62, 8
-    EDITTEXT        IDC_USER, 72, 98, 201, 12, ES_AUTOHSCROLL
-    LTEXT           "Pass&word:", -1, 7, 118, 62, 8
-    EDITTEXT        IDC_PASS, 72, 116, 201, 12, ES_AUTOHSCROLL | ES_PASSWORD
-    LTEXT           "Send &hotkey:", -1, 7, 136, 62, 8
-    EDITTEXT        IDC_SEND_HOTKEY, 72, 134, 201, 12, ES_AUTOHSCROLL
-    LTEXT           "&Fetch hotkey:", -1, 7, 154, 62, 8
-    EDITTEXT        IDC_FETCH_HOTKEY, 72, 152, 201, 12, ES_AUTOHSCROLL
-    LTEXT           "Modifiers: Ctrl, Alt, Shift, Win. Example: Ctrl+Alt+Shift+V", -1, 72, 166, 201, 8
-    AUTOCHECKBOX    "Press Ctrl+&V in the active window after fetching", IDC_PASTE, 72, 180, 201, 10
-    GROUPBOX        "Proxy", -1, 7, 196, 266, 68
-    AUTORADIOBUTTON "Use Windows pro&xy settings (same as the browser)", IDC_PROXY_SYSTEM, 14, 208, 252, 10, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "Ma&nual proxy:", IDC_PROXY_MANUAL, 14, 221, 68, 10
-    AUTORADIOBUTTON "N&o proxy (direct connection)", IDC_PROXY_NONE, 14, 234, 252, 10
-    EDITTEXT        IDC_PROXY_ADDR, 84, 219, 182, 12, ES_AUTOHSCROLL | WS_GROUP
-    AUTOCHECKBOX    "Log in to the proxy with my Windows account (NTLM/&Kerberos)", IDC_PROXY_AUTH, 14, 248, 252, 10
-    DEFPUSHBUTTON   "OK", IDOK, 169, 270, 50, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 223, 270, 50, 14
+    LTEXT           "Clipboard k&ey:", -1, 7, 100, 62, 8
+    EDITTEXT        IDC_CLIPBOARD_KEY, 72, 98, 201, 12, ES_AUTOHSCROLL | ES_PASSWORD
+    LTEXT           "Send &hotkey:", -1, 7, 118, 62, 8
+    EDITTEXT        IDC_SEND_HOTKEY, 72, 116, 201, 12, ES_AUTOHSCROLL
+    LTEXT           "&Fetch hotkey:", -1, 7, 136, 62, 8
+    EDITTEXT        IDC_FETCH_HOTKEY, 72, 134, 201, 12, ES_AUTOHSCROLL
+    LTEXT           "Modifiers: Ctrl, Alt, Shift, Win. Example: Ctrl+Alt+Shift+V", -1, 72, 148, 201, 8
+    AUTOCHECKBOX    "Press Ctrl+&V in the active window after fetching", IDC_PASTE, 72, 162, 201, 10
+    GROUPBOX        "Proxy", -1, 7, 178, 266, 68
+    AUTORADIOBUTTON "Use Windows pro&xy settings (same as the browser)", IDC_PROXY_SYSTEM, 14, 190, 252, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Ma&nual proxy:", IDC_PROXY_MANUAL, 14, 203, 68, 10
+    AUTORADIOBUTTON "N&o proxy (direct connection)", IDC_PROXY_NONE, 14, 216, 252, 10
+    EDITTEXT        IDC_PROXY_ADDR, 84, 201, 182, 12, ES_AUTOHSCROLL | WS_GROUP
+    AUTOCHECKBOX    "Log in to the proxy with my Windows account (NTLM/&Kerberos)", IDC_PROXY_AUTH, 14, 230, 252, 10
+    DEFPUSHBUTTON   "OK", IDOK, 169, 252, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 223, 252, 50, 14
 END
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION NC_VERSION_MAJOR,NC_VERSION_MINOR,NC_VERSION_PATCH,0
-PRODUCTVERSION NC_VERSION_MAJOR,NC_VERSION_MINOR,NC_VERSION_PATCH,0
+FILEVERSION NC_FILE_VERSION
+PRODUCTVERSION NC_FILE_VERSION
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN

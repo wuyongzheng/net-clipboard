@@ -1,5 +1,10 @@
 name: Linux clients
-on: workflow_call
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -28,12 +33,17 @@ jobs:
           go-version-file: server/go.mod
           cache: false
       - name: Build and test native client
+        env:
+          NC_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           make -j2 check-cli
           # The temporary test server doesn't need Git metadata from the mounted checkout.
-          GOFLAGS=-buildvcs=false make e2e-cli
+          GOFLAGS=-buildvcs=false make e2e-cli version-check
           readelf -d build/net-clipboard | grep NEEDED
           strip -o net-clipboard-linux-${{ matrix.arch }} build/net-clipboard
+          if [ -n "$NC_RELEASE_TAG" ]; then
+            test "$(./net-clipboard-linux-${{ matrix.arch }} --version)" = "${NC_RELEASE_TAG#v}"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: cli-${{ matrix.arch }}

@@ -12,9 +12,13 @@ permissions:
 jobs:
   linux:
     uses: ./.github/workflows/linux.yml
+    with:
+      release_tag: ${{ github.ref_name }}
   release:
     needs: linux
     runs-on: ubuntu-24.04
+    env:
+      NC_RELEASE_TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -22,13 +26,6 @@ jobs:
           go-version-file: server/go.mod
       - name: Install MinGW-w64 (win32 threads)
         run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64
-      - name: Check the tag matches the version in the code
-        run: |
-          v=$(make -s version)
-          if [ "$GITHUB_REF_NAME" != "v$v" ]; then
-            echo "tag $GITHUB_REF_NAME does not match version $v in client/common/version.h"
-            exit 1
-          fi
       - name: Test server
         run: cd server && go vet ./... && go test ./...
       - uses: actions/download-artifact@v4
@@ -37,7 +34,12 @@ jobs:
           path: build/clients
           merge-multiple: true
       - name: Build release files
-        run: make dist CLIENT_DIR=build/clients
+        run: |
+          make dist CLIENT_DIR=build/clients
+          version=${NC_RELEASE_TAG#v}
+          test "$(build/dist/net-clipboard-server-linux-amd64 -version)" = "net-clipboard-server $version"
+          strings build/dist/net-clipboard-server-linux-arm64 | grep -Fx "$version" > /dev/null
+          strings -el build/dist/net-clipboard.exe | grep -Fx "$version" > /dev/null
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}

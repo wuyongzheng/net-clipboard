@@ -64,15 +64,22 @@ with ExitStack() as stack:
     for choice in (b"\n", b"unknown\n"):
         cli("unconfigured", "init", data=choice, error=b"choose copier, paster or both")
         assert not (root / "unconfigured/net-clipboard/config.ini").exists()
+    cli("unconfigured", "init", data=f"both\nhttp://{addr}\n\n".encode(), error=b"clipboard key required")
     for role in ("copier", "paster", "both"):
-        settings = f"{role}\nhttp://{addr}\n测试用户\npässword\n".encode()
+        settings = f"{role}\nhttp://{addr}\n 测试 pässword \n".encode()
         cli(role, "init", data=settings)
         cfg = root / role / "net-clipboard/config.ini"
         assert stat.S_IMODE(cfg.stat().st_mode) == 0o600
         assert stat.S_IMODE(cfg.parent.stat().st_mode) == 0o700
-        assert "pässword" not in cfg.read_text()
+        assert "pässword" not in cfg.read_text() and "username" not in cfg.read_text()
         cli(role, "init", data=settings, error=b"already exists")
     cfg = root / "paster/net-clipboard/config.ini"
+    saved = cfg.read_bytes()
+    legacy = saved + b"username=old\n"
+    cfg.write_bytes(legacy)
+    cli("paster", "info", error=b"incompatible username configuration")
+    assert cfg.read_bytes() == legacy
+    cfg.write_bytes(saved)
     cfg.chmod(0o644)
     cli("paster", "ps", error=b"0600")
     cfg.chmod(0o600)
@@ -101,7 +108,7 @@ with ExitStack() as stack:
 
     # A server disconnects before the announced Content-Length. Neither stdout
     # nor a forced extraction should see any partial data.
-    cli("partial", "init", data=f"paster\nhttp://{intercept}/partial\ntest\ntest\n".encode())
+    cli("partial", "init", data=f"paster\nhttp://{intercept}/partial\nx\n".encode())
     intact = root / "intact"
     intact.mkdir()
     (intact / "keep").write_bytes(b"original")

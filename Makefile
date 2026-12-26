@@ -13,6 +13,15 @@ WINE   ?= wine
 export WINEPREFIX ?= $(abspath $(BUILD))/wineprefix
 export WINEDEBUG ?= -all
 BUILD   = build
+# Refresh before Make reads dependencies, including when only the Git tag changed.
+ifneq ($(MAKECMDGOALS),clean)
+ifneq ($(shell python3 tools/version.py "$(BUILD)" && echo ok),ok)
+$(error Failed to generate the build version)
+endif
+include $(BUILD)/version.mk
+endif
+GO_LDFLAGS = -ldflags="-s -X main.version=$(NC_BUILD_VERSION)"
+
 OBJ     = $(BUILD)/windows
 LIN     = $(BUILD)/linux
 CC_WIN  ?= $(subst g++,gcc,$(CXX))
@@ -20,7 +29,7 @@ CXX_LINUX ?= g++
 PKG_CONFIG ?= pkg-config
 PACKAGES = libcurl libcrypto libzstd
 COMMON = util info blob payload compress text clipboard_formats transfer
-FLAGS = -std=c++17 -O2 -Wall -Wextra -MMD -MP -Iclient/common
+FLAGS = -std=c++17 -O2 -Wall -Wextra -MMD -MP -I$(BUILD) -Iclient/common
 WINFLAGS = $(FLAGS) -Iclient/windows -Ithird_party/zstd -municode -DUNICODE -D_UNICODE \
            -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00
 LINFLAGS = $(FLAGS) $(SANITIZE) -Iclient/linux $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
@@ -57,9 +66,9 @@ $(OBJ)/zstd.o: third_party/zstd/zstd.c third_party/zstd/zstd.h third_party/zstd/
 	$(CC_WIN) -O2 -c -o $@ $<
 
 RES = client/windows/res
-$(OBJ)/app.res.o: $(RES)/app.rc $(RES)/resource.h client/common/version.h $(RES)/app.manifest \
+$(OBJ)/app.res.o: $(RES)/app.rc $(RES)/resource.h $(BUILD)/nc_version.h $(RES)/app.manifest \
                   $(wildcard $(RES)/*.ico) THIRD-PARTY-NOTICES.txt LICENSE | $(OBJ)
-	$(WINDRES) -I $(RES) -I client/common -I . -O coff -o $@ $<
+	$(WINDRES) -I $(BUILD) -I $(RES) -I client/common -I . -O coff -o $@ $<
 
 LINCORE = $(COMMON) crypto files config net output
 LINOBJS = $(LINCORE:%=$(LIN)/%.o)
@@ -92,14 +101,15 @@ check-sanitize:
 		SANITIZE="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all" \
 		check-cli e2e-cli
 
-$(BUILD)/net-clipboard-server: $(wildcard server/*.go) server/go.mod
+$(BUILD)/net-clipboard-server: $(wildcard server/*.go) server/go.mod $(BUILD)/version.mk
 	mkdir -p $(BUILD)
-	cd server && CGO_ENABLED=0 $(GO) build -trimpath -ldflags=-s -o ../$@ .
+	cd server && CGO_ENABLED=0 $(GO) build -trimpath $(GO_LDFLAGS) -o ../$@ .
 
 $(OBJ) $(LIN):
 	mkdir -p $@
 
 check: tests version-check check-cli
+	python3 -I tools/test_version.py
 	cd server && $(GO) vet ./... && $(GO) test ./...
 	$(WINE) $(BUILD)/tests.exe
 
@@ -111,25 +121,20 @@ e2e: tests server cli
 e2e-cli: server cli
 	BUILD_DIR="$(BUILD)" python3 -I client/tests/e2e.py $(E2E_PORT) $(E2E_INTERCEPT_PORT)
 
-# The version is defined in client/common/version.h; server/main.go must agree.
-VERSION := $(shell sed -n 's/^\#define NC_VERSION "\(.*\)"$$/\1/p' client/common/version.h)
 version:
-	@echo $(VERSION)
-version-check:
-	@v="$(VERSION)"; set -e; \
-	[ -n "$$v" ] || { echo "version-check: NC_VERSION not found in client/common/version.h"; exit 1; }; \
-	nums=$$(sed -n 's/^\#define NC_VERSION_\(MAJOR\|MINOR\|PATCH\) \([0-9]*\)$$/\2/p' client/common/version.h | paste -sd.); \
-	[ "$$nums" = "$$v" ] || { echo "version-check: NC_VERSION_MAJOR/MINOR/PATCH ($$nums) != NC_VERSION ($$v)"; exit 1; }; \
-	grep -q "^const version = \"$$v\"$$" server/main.go || \
-		{ echo "version-check: server/main.go does not have version $$v"; exit 1; }; \
-	echo "version $$v"
+	@echo $(NC_BUILD_VERSION)
+
+version-check: cli server
+	@test "$$($(BUILD)/net-clipboard --version)" = "$(NC_BUILD_VERSION)"
+	@test "$$($(BUILD)/net-clipboard-server -version)" = "net-clipboard-server $(NC_BUILD_VERSION)"
+	@echo "version $(NC_BUILD_VERSION)"
 
 # Local dist includes the native CLI. Release CI supplies both tested CLIs.
 DIST = $(BUILD)/dist
 ifeq ($(CLIENT_DIR),)
-dist: cli
+dist: version-check
 endif
-dist: client version-check
+dist: client
 	rm -rf $(DIST) && mkdir -p $(DIST)
 	cp $(BUILD)/net-clipboard.exe LICENSE THIRD-PARTY-NOTICES.txt $(DIST)/
 ifeq ($(CLIENT_DIR),)
@@ -140,7 +145,7 @@ else
 	done
 endif
 	for arch in amd64 arm64; do \
-		(cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) build -trimpath -ldflags=-s \
+		(cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) build -trimpath $(GO_LDFLAGS) \
 			-o ../$(DIST)/net-clipboard-server-linux-$$arch .) || exit 1; \
 	done
 	cd $(DIST) && sha256sum * > SHA256SUMS && cat SHA256SUMS

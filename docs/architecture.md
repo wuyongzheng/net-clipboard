@@ -9,7 +9,7 @@ client/linux/        Headless Linux CLI
 client/tests/        Common, native and interoperability tests
 third_party/zstd/    Pinned C sources for the Windows build only
 server/              Go server (standard library only)
-tools/               make_icons.py regenerates client/windows/res/*.ico
+tools/               Version generation, version tests and icon generation
 docs/                User and developer documentation
 Makefile             GNU make builds all three programs on Linux
 Makefile.msvc        NMAKE builds the Windows client
@@ -50,7 +50,7 @@ network I/O. The shared `can_send()` check allows Copier and Both, while
 All three configured modes can request clipboard info.
 
 The mode is local to the client. All clients using the same server and
-credentials share one clip. Each successful upload replaces it. Both mode
+clipboard key share one clip. Each successful upload replaces it. Both mode
 can fetch its own upload and send files from the Windows staging folder.
 Transfers always require a user action.
 
@@ -253,7 +253,6 @@ addresses or page names are in the code.
 |---|---|
 | `mode` | `copier`, `paster` or `both`, locked after setup |
 | `server` | server URL |
-| `username` | as typed (trimmed) |
 | `key` | the derived secrets, see below |
 | `send_hotkey` | Defaults to `Ctrl+Alt+Shift+C` (Copier or Both) |
 | `fetch_hotkey` | Defaults to `Ctrl+Alt+Shift+V` (Paster or Both) |
@@ -263,21 +262,17 @@ addresses or page names are in the code.
 | `proxy_address` | `host:port` for `manual` (kept when another mode is chosen) |
 | `proxy_windows_auth` | `1`/`0`: NTLM/Kerberos login to the proxy |
 
-`key` is the hex encoding of `CryptProtectData(id || key)`: the 32-byte clip
-ID and the 32-byte AES key derived from username and password (see
-docs/protocol.md). The password itself is never stored, and it cannot be
-recovered from these values (PBKDF2, 600 000 iterations). DPAPI binds the
-blob to the current Windows user on this PC, so a copied INI is useless
-elsewhere; the client then logs "cannot unprotect the stored key" and asks
-for the password. The value is long (about 650 hex digits) because a DPAPI
-blob wraps the 64 bytes in its own header: version, provider and master-key
-GUIDs, a description string ("net-clipboard key"), algorithm IDs, salt and
-HMAC, and a signature.
+The `key` setting is the hex encoding of `CryptProtectData(id || key)`.
+The client derives the 32-byte clip ID and 32-byte AES key from the
+[clipboard key](protocol.md#key-derivation-client-only). It discards the
+entered text. DPAPI binds the stored credentials to the current Windows
+user on this PC. If decryption fails, the client logs the failure and
+prompts for the clipboard key again.
 
-The settings dialog leaves the password field empty, with a grey hint
-("Saved. Type a new one to change it."). OK with an empty field keeps the
-stored `key`; a password is required only when there is no valid key or
-the username changed.
+The settings dialog leaves the Clipboard key field empty and shows a
+grey hint. An empty field keeps the current credentials if valid.
+Both platforms reject old INI files containing `username` before using
+their saved credentials. See [upgrading the clients](troubleshooting.md#upgrading-the-clients).
 
 ### Logging
 

@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <string>
 #include <vector>
-#include "version.h"
 
 using Bytes = std::vector<uint8_t>;
 enum class Mode { Unset, Copier, Paster, Both };

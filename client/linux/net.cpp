@@ -1,4 +1,5 @@
 #include "net.h"
+#include "nc_version.h"
 
 #include <curl/curl.h>
 #include <strings.h>
@@ -132,7 +133,7 @@ Response request(const Config& cfg, const Bytes* upload, Feedback feedback, bool
     if (!r.marked || (code >= 300 && code < 400))
         throw runtime_error("possible proxy interception (HTTP " + std::to_string(code) +
                             "). Check the configured server URL in a browser.");
-    if (code == 404 && !upload) throw CliError(3, "no clip available");
+    if (code == 404 && !upload) throw CliError(3, "no clip found for this clipboard key");
     if (code == 413) throw runtime_error("clip exceeds server -max-clip (HTTP 413)");
     if (rc == CURLE_WRITE_ERROR) throw runtime_error("response too large or out of memory");
     if (code != (upload ? 204 : 200)) throw runtime_error("unexpected HTTP " + std::to_string(code));

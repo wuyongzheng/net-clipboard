@@ -8,10 +8,10 @@ struct Keys {
     Bytes key;  // 32 bytes; AES-256-GCM key
 };
 
-// Derives the clip ID and encryption key from username and password.
+// Derives the clip ID and encryption key from the clipboard key.
 // Takes a noticeable time (PBKDF2 with kKdfIterations). Returns false on a
 // failure, with a message in *err.
-bool derive_keys(const std::string& username, const std::string& password, Keys& out, std::string* err);
+bool derive_keys(const std::string& clipboard_key, Keys& out, std::string* err);
 
 struct ClipInfo;
 // NCB2 binds both sections to the slot and the payload to this exact metadata.

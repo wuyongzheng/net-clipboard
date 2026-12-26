@@ -38,7 +38,9 @@ jobs:
       - name: Test server
         run: cd server && go vet ./... && go test -race ./...
       - name: Check versions agree
-        run: make version-check
+        run: |
+          python3 -I tools/test_version.py
+          make version-check
       - name: Test Windows and Linux interoperability
         run: make e2e
       - name: Test Linux with AddressSanitizer and UndefinedBehaviorSanitizer

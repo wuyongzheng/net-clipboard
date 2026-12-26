@@ -14,7 +14,9 @@ prebuilt binary is incompatible with your system, [build with
 `make cli`](building.md#linux-cli). No desktop session is needed.
 
 Run `net-clipboard init` once on each machine. Enter a mode explicitly,
-then provide the same server URL, username and password on each machine.
+then provide the same server URL and **Clipboard key** on each machine.
+The key prompt hides your input. Case and spaces count, including spaces
+at either end.
 
 - `copier` enables the copy commands.
 - `paster` enables the paste commands and can only issue GET requests.
@@ -138,8 +140,8 @@ Settings live in `$XDG_CONFIG_HOME/net-clipboard/config.ini`, normally
 `~/.config/net-clipboard/config.ini`. The directory must be mode 0700 and
 the file 0600. **Keep this file private.** It contains the derived clip ID
 and encryption key in hex. Anyone who copies it can read and replace clips.
-The password is never saved. To change credentials, remove the old config
-and run `init` again.
+The CLI never saves the clipboard key you typed. To change it, move the
+configuration file aside and run `net-clipboard init` again.
 
 Proxy settings follow libcurl (`http_proxy` lowercase only, `https_proxy`,
 `all_proxy`, `no_proxy` and their uppercase forms except `HTTP_PROXY`).

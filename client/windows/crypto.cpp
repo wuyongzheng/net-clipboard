@@ -51,15 +51,14 @@ bool random_bytes(uint8_t* p, size_t n) {
     return NT_SUCCESS(BCryptGenRandom(nullptr, p, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG));
 }
 
-bool derive_keys(const std::wstring& username, const std::wstring& password, Keys& out, std::string* err) {
-    std::string u = to_utf8(username), p = to_utf8(password);
-    if ((!username.empty() && u.empty()) || (!password.empty() && p.empty())) {
-        SecureZeroMemory(p.data(), p.size());
-        if (err) *err = "invalid Unicode in username or password";
+bool derive_keys(const std::wstring& clipboard_key, Keys& out, std::string* err) {
+    std::string utf8 = to_utf8(clipboard_key);
+    if (!clipboard_key.empty() && utf8.empty()) {
+        if (err) *err = "invalid Unicode in clipboard key";
         return false;
     }
-    bool ok = derive_keys(u, p, out, err);
-    SecureZeroMemory(p.data(), p.size());
+    bool ok = derive_keys(utf8, out, err);
+    SecureZeroMemory(utf8.data(), utf8.size());
     return ok;
 }
 
@@ -98,7 +97,7 @@ bool aes_gcm(bool encrypt, const Keys& k, const Bytes& aad, const uint8_t* nonce
         ok = NT_SUCCESS(st) && done == len;
         if (!ok && err)
             *err = encrypt ? status_msg("BCryptEncrypt", st)
-                           : "cannot decrypt clip (data was corrupted or encrypted with different credentials)";
+                           : "cannot decrypt clip (data was corrupted or encrypted with a different clipboard key)";
     } else if (err) {
         *err = status_msg("AES-GCM setup", st);
     }

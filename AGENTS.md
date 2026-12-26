@@ -41,9 +41,11 @@ make e2e        # client <-> server round trip under wine
 make dist       # release files in build/dist (used by the release workflow)
 ```
 
-The version lives in `client/common/version.h` and `server/main.go`;
-`make version-check` verifies they agree. Releases are made by pushing a
-`vX.Y.Z` tag (see docs/building.md); the owner pushes and publishes.
+The owner tags, pushes and publishes releases. The Git tag `vX.Y.Z` sets
+the software version for all binaries. No version bump commit is needed.
+`tools/version.py` (Python 3 standard library) generates local build versions
+from Git. Run `make version` to print the version or `make version-check` to
+verify the Linux CLI and server. See docs/building.md.
 
 Two Windows client toolchains are supported: MinGW-w64 (`Makefile`, used here) and
 MSVC (`Makefile.msvc`, NMAKE on Windows; it cannot be run here). When adding a
@@ -90,6 +92,17 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
    paths and refusing symlinks. Only explicit --force may replace regular files.
 
 ## Decisions log
+
+- 2026-12-26: One manually entered Clipboard key replaces username and
+  password. Accept any nonempty UTF-8 line once, preserving case and spaces.
+  No strength checks, recovery or fingerprint. Use fixed PBKDF2 salt
+  `net-clipboard/v2` and store only the derived ID and encryption key.
+  Exit on legacy `username` settings without migration or a config version.
+  HTTP v1, NCB2, NCM1 and NCP5 stay unchanged.
+- 2026-12-26: Couple the Git release tag and all software versions. Keep
+  HTTP, key derivation, blob, metadata and payload versions independent.
+  During 0.x, use minor releases for features and breaking changes, patches
+  for compatible fixes. Local builds use Git descriptions with `-dirty`.
 
 - 2026-12-25: v0.5.0 requires an explicit Copier, Paster or Both choice.
   Both permits manual transfers in either direction, including fetching your

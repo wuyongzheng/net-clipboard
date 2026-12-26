@@ -21,8 +21,14 @@ BUILD    = build\msvc
 OBJ      = $(BUILD)\obj
 E2E_PORT = 18080
 
+!IF [python tools\version.py $(BUILD)]
+!ERROR Failed to generate the build version
+!ENDIF
+!INCLUDE $(BUILD)\version.mk
+GO_LDFLAGS = -ldflags="-s -X main.version=$(NC_BUILD_VERSION)"
+
 # /MT links the C/C++ runtime statically, so the exe needs no VC++ redistributable.
-CXXFLAGS = /nologo /std:c++17 /Iclient\windows /Iclient\common /Ithird_party\zstd /O2 /W3 /EHsc /MT /utf-8 /permissive- /Zc:__cplusplus \
+CXXFLAGS = /nologo /std:c++17 /I$(BUILD) /Iclient\windows /Iclient\common /Ithird_party\zstd /O2 /W3 /EHsc /MT /utf-8 /permissive- /Zc:__cplusplus \
            /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /DNOMINMAX
 # The manifest is embedded through app.rc, so the linker must not add one.
 LDFLAGS  = /nologo /MANIFEST:NO /OPT:REF /OPT:ICF
@@ -49,7 +55,7 @@ $(BUILD)\tests.exe: $(OBJ) $(TEST_OBJS)
 	$(LINK) $(LDFLAGS) /SUBSYSTEM:CONSOLE /OUT:$@ $(TEST_OBJS) $(LIBS)
 
 # NMAKE has no automatic header dependencies: rebuild on any header change.
-$(APP_OBJS) $(OBJ)\test_windows.obj: client\windows\*.h client\common\*.h client\tests\*.h third_party\zstd\*.h client\windows\res\resource.h client\common\version.h
+$(APP_OBJS) $(OBJ)\test_windows.obj: client\windows\*.h client\common\*.h client\tests\*.h third_party\zstd\*.h client\windows\res\resource.h $(BUILD)\nc_version.h
 
 $(OBJ)\zstd.obj: third_party\zstd\zstd.c
 	$(CXX) /nologo /O2 /MT /TC /c /Fo$@ third_party\zstd\zstd.c
@@ -63,11 +69,11 @@ $(OBJ)\zstd.obj: third_party\zstd\zstd.c
 {client\tests}.cpp{$(OBJ)}.obj::
 	$(CXX) $(CXXFLAGS) /c /Fo$(OBJ)\ $<
 
-$(OBJ)\app.res: client\windows\res\app.rc client\windows\res\resource.h client\common\version.h client\windows\res\app.manifest LICENSE THIRD-PARTY-NOTICES.txt \
+$(OBJ)\app.res: client\windows\res\app.rc client\windows\res\resource.h $(BUILD)\nc_version.h client\windows\res\app.manifest LICENSE THIRD-PARTY-NOTICES.txt \
                 client\windows\res\copier.ico client\windows\res\paster.ico client\windows\res\copier_busy.ico \
                 client\windows\res\paster_busy.ico \
                 client\windows\res\both.ico client\windows\res\both_busy.ico
-	$(RC) /I . /I client\common /I client\windows\res /fo $@ client\windows\res\app.rc
+	$(RC) /I $(BUILD) /I . /I client\common /I client\windows\res /fo $@ client\windows\res\app.rc
 
 $(OBJ):
 	if not exist $(OBJ) mkdir $(OBJ)
@@ -80,11 +86,11 @@ check: check-client
 
 # The server normally runs on Linux; this cross-compiles it.
 server: $(OBJ)
-	cd server && set GOOS=linux&& set GOARCH=amd64&& set CGO_ENABLED=0&& $(GO) build -trimpath -ldflags=-s -o ..\$(BUILD)\net-clipboard-server .
+	cd server && set GOOS=linux&& set GOARCH=amd64&& set CGO_ENABLED=0&& $(GO) build -trimpath $(GO_LDFLAGS) -o ..\$(BUILD)\net-clipboard-server .
 
 # Runs a Windows build of the server in the background for the round trip.
 e2e: tests
-	cd server && $(GO) build -o ..\$(BUILD)\e2e-server.exe .
+	cd server && $(GO) build $(GO_LDFLAGS) -o ..\$(BUILD)\e2e-server.exe .
 	start "net-clipboard e2e server" /b cmd /c "$(BUILD)\e2e-server.exe -http 127.0.0.1:$(E2E_PORT) 2> $(BUILD)\e2e-server.log"
 	ping -n 2 127.0.0.1 >nul
 	$(BUILD)\tests.exe --e2e 127.0.0.1:$(E2E_PORT) $(BUILD)\e2e-client.log || (taskkill /f /im e2e-server.exe >nul & exit 1)

@@ -17,6 +17,7 @@
 #include "hotkey.h"
 #include "log.h"
 #include "net.h"
+#include "nc_version.h"
 #include "paste.h"
 #include "settings.h"
 
@@ -211,7 +212,7 @@ bool ready_for_job() {
         return false;
     }
     if (!g_keys_valid) {
-        notify(true, "Not configured", "Open Settings from the tray menu and enter the password.");
+        notify(true, "Not configured", "Open Settings from the tray menu and enter the clipboard key.");
         return false;
     }
     return true;
@@ -473,10 +474,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     icc.dwICC = ICC_STANDARD_CLASSES;
     InitCommonControlsEx(&icc);
 
-    load_config(g_cfg);
+    if (!load_config(g_cfg)) {
+        MessageBoxW(nullptr, L"This configuration uses a username and password. Move net-clipboard.ini "
+                             L"aside and restart to set up a clipboard key.",
+                    L"net-clipboard", MB_OK | MB_ICONERROR);
+        return 1;
+    }
     g_keys_valid = !g_cfg.key_blob.empty() && unprotect_keys(g_cfg.key_blob, g_keys);
     if (!g_cfg.key_blob.empty() && !g_keys_valid)
-        log_error("cannot unprotect the stored key (INI copied from another PC or user?); password needed");
+        log_error("cannot unprotect the stored key (INI copied from another PC or user?); clipboard key needed");
     if (!g_cfg.complete() || !g_keys_valid) {
         if (!run_settings_dialog(nullptr, g_cfg, g_keys, g_keys_valid)) {
             log_info("setup cancelled; exiting");
@@ -486,8 +492,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     }
     // From here on the mode cannot change for the life of the process.
     net_lock_mode(g_cfg.mode);
-    log_info("mode=%s server=%s username=%s", mode_name(g_cfg.mode), to_utf8(g_cfg.server).c_str(),
-             to_utf8(g_cfg.username).c_str());
+    log_info("mode=%s server=%s", mode_name(g_cfg.mode), to_utf8(g_cfg.server).c_str());
     net_log_proxy_settings(g_cfg.proxy);
 
     WNDCLASSEXW wc{};

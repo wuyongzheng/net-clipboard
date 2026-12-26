@@ -11,14 +11,14 @@ through a small server you run. Choose a mode on each machine during setup.
 
 For one-way transfers, use a Copier and a Paster. The Paster enforces its
 upload restriction at the network layer. For two-way transfers, choose
-Both on each machine. You can mix all three modes on one account.
+Both on each machine. All three modes can share a clipboard.
 
 Windows supports hotkeys, text, images, rich Office formats, files and
 folders. Linux supports named files and directories, plain text and binary
 pipelines. Both clients can check what's available without downloading the
 payload.
 
-The server holds one encrypted clip per account in memory. The latest
+The server holds one encrypted clip per clip ID in memory. The latest
 successful upload wins. You can fetch a clip repeatedly, including one you
 sent yourself. Transfers happen only when you request them.
 
@@ -42,8 +42,8 @@ See [server setup](docs/server.md) for deployment and limits.
 
 ### Configure the clients
 
-Use the same server URL, username and strong password on each machine.
-The server needs no account setup.
+Choose a long, unique **Clipboard key**. Enter the same server URL and key
+on each machine. The server needs no account setup.
 
 #### Windows 10 or later
 
@@ -82,8 +82,8 @@ all commands, info fields and exit codes.
 ## Security and limits
 
 Clients encrypt and authenticate contents and metadata. The server sees
-clip IDs, sizes and timing. It has no access control. Use a long random
-password, protect the client configuration and trust the sending machines before
+clip IDs, sizes and timing. It has no access control. Protect the
+client configuration and trust the sending machines before
 pasting. Check your organization's policy before use.
 
 The default server limit is 32 MiB per encrypted clip. Clients allow

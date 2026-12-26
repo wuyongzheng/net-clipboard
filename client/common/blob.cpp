@@ -3,16 +3,15 @@
 #include "info.h"
 #include "wire.h"
 
-static const char kSaltPrefix[] = "net-clipboard/v1/";
-
-bool derive_keys(const std::string& u, const std::string& p, Keys& out, std::string* err) {
-    Bytes pw(p.begin(), p.end());
-    constexpr size_t prefix_len = sizeof kSaltPrefix - 1;
-    Bytes salt(prefix_len + u.size());
-    auto username = std::copy_n(kSaltPrefix, prefix_len, salt.begin());
-    std::copy(u.begin(), u.end(), username);
+bool derive_keys(const std::string& clipboard_key, Keys& out, std::string* err) {
+    if (clipboard_key.empty()) {
+        if (err) *err = "clipboard key required";
+        return false;
+    }
+    static constexpr char salt[] = "net-clipboard/v2";
+    Bytes pw(clipboard_key.begin(), clipboard_key.end());
     Bytes master;
-    bool ok = pbkdf2_sha256(pw, salt, kKdfIterations, 32, master);
+    bool ok = pbkdf2_sha256(pw, Bytes(salt, salt + sizeof salt - 1), kKdfIterations, 32, master);
     wipe(pw);
     if (ok) ok = hmac_sha256(master, Bytes{'i', 'd'}, out.id) && hmac_sha256(master, Bytes{'e', 'n', 'c'}, out.key);
     wipe(master);

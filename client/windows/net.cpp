@@ -1,4 +1,5 @@
 #include "net.h"
+#include "nc_version.h"
 
 #include <windows.h>
 #include <wininet.h>
@@ -387,7 +388,7 @@ NetStatus net_get_clip(const ProxyOptions& proxy, const std::wstring& url, Bytes
         return NetStatus::Ok;
     }
     if (r.from_server && r.status == 404) {
-        if (err) *err = "no clip on the server for this username/password";
+        if (err) *err = "no clip found for this clipboard key";
         return NetStatus::NotFound;
     }
     return failure(r, proxy, err);

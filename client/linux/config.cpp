@@ -84,19 +84,16 @@ void init_config() {
     std::string mode = prompt("Mode (copier/paster/both): ");
     if (parse_mode(mode) == Mode::Unset) throw runtime_error("choose copier, paster or both");
     std::string server = server_url(prompt("Server URL: "));
-    std::string user = prompt("Username: ");
-    if (user.empty() || user.find('\r') != user.npos) throw runtime_error("invalid username");
-    std::string password = prompt("Password: ", true);
-    if (password.empty()) throw runtime_error("password required");
+    std::string clipboard_key = prompt("Clipboard key: ", true);
     Keys keys;
     std::string err;
-    bool ok = derive_keys(user, password, keys, &err);
-    OPENSSL_cleanse(password.data(), password.size());
+    bool ok = derive_keys(clipboard_key, keys, &err);
+    OPENSSL_cleanse(clipboard_key.data(), clipboard_key.size());
     if (!ok) throw runtime_error(err);
 
     Fd fd(openat(dir.get(), "config.ini", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600));
     if (fd.get() < 0) io_error("create config.ini");
-    std::string data = "[net-clipboard]\nmode=" + mode + "\nserver=" + server + "\nusername=" + user +
+    std::string data = "[net-clipboard]\nmode=" + mode + "\nserver=" + server +
                        "\nkey=" + hex_encode(keys.id) + hex_encode(keys.key) + "\n";
     fd.write_all(data.data(), data.size());
     if (close(fd.release())) io_error("close config.ini");
@@ -124,6 +121,9 @@ Config load_config() {
         auto eq = line.find('=');
         if (eq == line.npos) continue;
         auto name = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
+        if (name == "username")
+            throw runtime_error("incompatible username configuration at " + config_dir() +
+                                "/config.ini. Move it aside and run net-clipboard init.");
         if (name == "mode") {
             if (conf.mode != Mode::Unset) throw runtime_error("duplicate mode in config.ini");
             conf.mode = parse_mode(value);

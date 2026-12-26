@@ -66,17 +66,6 @@ bool on_ok(HWND dlg, Ctx* c) {
         error(dlg, IDC_SERVER, L"The server URL must start with http:// or https://");
         return false;
     }
-    std::wstring user = trim(get_text(dlg, IDC_USER));
-    if (user.empty()) {
-        error(dlg, IDC_USER, L"Enter a username.");
-        return false;
-    }
-    std::wstring pass = get_text(dlg, IDC_PASS);
-    bool need_pass = !c->keys_valid || user != cfg.username;
-    if (pass.empty() && need_pass) {
-        error(dlg, IDC_PASS, L"Enter the password (it is required for a new or changed username).");
-        return false;
-    }
     std::wstring send = trim(get_text(dlg, IDC_SEND_HOTKEY));
     std::wstring fetch = trim(get_text(dlg, IDC_FETCH_HOTKEY));
     if (send.empty()) send = kDefaultSendHotkey;
@@ -113,26 +102,30 @@ bool on_ok(HWND dlg, Ctx* c) {
     next.proxy = proxy;
     next.mode = c->mode;
     next.server = server;
-    next.username = user;
     next.send_hotkey = send;
     next.fetch_hotkey = fetch;
     next.paste_after_fetch = IsDlgButtonChecked(dlg, IDC_PASTE) == BST_CHECKED;
     Keys keys = *c->keys;
-    if (!pass.empty()) {
+    std::wstring clipboard_key = get_text(dlg, IDC_CLIPBOARD_KEY);
+    if (clipboard_key.empty() && !c->keys_valid) {
+        error(dlg, IDC_CLIPBOARD_KEY, L"Enter a clipboard key.");
+        return false;
+    }
+    if (!clipboard_key.empty()) {
         HCURSOR old = SetCursor(LoadCursor(nullptr, IDC_WAIT));
         std::string err;
-        bool ok = derive_keys(user, pass, keys, &err);
-        SecureZeroMemory(pass.data(), pass.size() * sizeof(wchar_t));
-        SetDlgItemTextW(dlg, IDC_PASS, L"");
+        bool ok = derive_keys(clipboard_key, keys, &err);
+        SecureZeroMemory(clipboard_key.data(), clipboard_key.size() * sizeof(wchar_t));
+        SetDlgItemTextW(dlg, IDC_CLIPBOARD_KEY, L"");
         SetCursor(old);
         if (!ok) {
             log_error("%s", err.c_str());
-            error(dlg, IDC_PASS, L"Key derivation failed. See the log for details.");
+            error(dlg, IDC_CLIPBOARD_KEY, L"Key derivation failed. See the log for details.");
             return false;
         }
         if (!protect_keys(keys, next.key_blob)) {
             log_error("DPAPI protect failed: %s", win_error_message(GetLastError()).c_str());
-            error(dlg, IDC_PASS, L"Cannot protect the key with Windows DPAPI. See the log for details.");
+            error(dlg, IDC_CLIPBOARD_KEY, L"Cannot protect the key with Windows DPAPI. See the log for details.");
             return false;
         }
     }
@@ -143,11 +136,11 @@ bool on_ok(HWND dlg, Ctx* c) {
     }
     cfg = next;
     *c->keys = keys;
-    log_info("settings saved: mode=%s server=%s username=%s send_hotkey=%s fetch_hotkey=%s paste_after_fetch=%d connection=%s%s",
-             mode_name(cfg.mode), to_utf8(cfg.server).c_str(), to_utf8(cfg.username).c_str(),
+    log_info("settings saved: mode=%s server=%s send_hotkey=%s fetch_hotkey=%s paste_after_fetch=%d connection=%s%s",
+             mode_name(cfg.mode), to_utf8(cfg.server).c_str(),
              to_utf8(cfg.send_hotkey).c_str(), to_utf8(cfg.fetch_hotkey).c_str(),
              cfg.paste_after_fetch ? 1 : 0, cfg.proxy.describe().c_str(),
-             pass.empty() ? "" : " (new key)");
+             clipboard_key.empty() ? "" : " (new key)");
     return true;
 }
 
@@ -170,12 +163,11 @@ INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 SetDlgItemTextW(dlg, IDC_MODE_NOTE, L"Choose carefully: the mode cannot be changed here later.");
             }
             SetDlgItemTextW(dlg, IDC_SERVER, cfg.server.c_str());
-            SetDlgItemTextW(dlg, IDC_USER, cfg.username.c_str());
             // Grey hint inside the empty field (shown even when focused). The
-            // password itself is never stored, so there is nothing to show.
-            SendDlgItemMessageW(dlg, IDC_PASS, EM_SETCUEBANNER, TRUE,
-                                (LPARAM)(c->keys_valid ? L"Saved. Type a new one to change it."
-                                                       : L"Required. Only a derived key is stored."));
+            // clipboard key itself is never stored, so there is nothing to show.
+            SendDlgItemMessageW(dlg, IDC_CLIPBOARD_KEY, EM_SETCUEBANNER, TRUE,
+                                (LPARAM)(c->keys_valid ? L"Saved. Type a new key to change it."
+                                                       : L"Required. Only derived credentials are stored."));
             SetDlgItemTextW(dlg, IDC_SEND_HOTKEY, cfg.send_hotkey.c_str());
             SetDlgItemTextW(dlg, IDC_FETCH_HOTKEY, cfg.fetch_hotkey.c_str());
             CheckDlgButton(dlg, IDC_PASTE, cfg.paste_after_fetch ? BST_CHECKED : BST_UNCHECKED);

@@ -1,6 +1,7 @@
 #include "config.h"
 #include "files.h"
 #include "net.h"
+#include "nc_version.h"
 #include "text.h"
 #include "transfer.h"
 

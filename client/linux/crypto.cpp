@@ -35,6 +35,6 @@ bool aes_gcm(bool encrypt, const Keys& k, const Bytes& aad, const uint8_t* nonce
               EVP_CipherFinal_ex(ctx, last, &n) == 1 && n == 0 &&
               (!encrypt || EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, kTagLen, tag) == 1);
     EVP_CIPHER_CTX_free(ctx);
-    if (!ok && err) *err = encrypt ? "encryption failed" : "clip authentication failed (wrong credentials or corrupt data)";
+    if (!ok && err) *err = encrypt ? "encryption failed" : "clip authentication failed (wrong clipboard key or corrupt data)";
     return ok;
 }

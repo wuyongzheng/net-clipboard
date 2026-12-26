@@ -5,9 +5,27 @@
 Use `net-clipboard info` on Linux or **Clipboard info** in the Windows tray
 menu. This checks the server response and authenticates the metadata without
 downloading the payload. A missing clip may have expired, been evicted or
-been lost on restart. Check credentials and copy again. Versions 0.4 through
-0.6 interoperate. Upgrade older clients and servers together. When a reverse
-proxy is involved, check that the `/info` suffix and custom headers pass through.
+been lost on restart. Check the server URL and clipboard key, then copy
+again. When a reverse proxy is involved, check that the `/info` suffix
+and custom headers pass through.
+
+## Upgrading the clients
+
+Clients that ask for a single clipboard key reject configurations containing
+`username` and exit without changing the file. Upgrade all clients sharing
+the clipboard. A server from 0.4 through 0.6 can stay in place.
+
+1. Move the entire old configuration file aside. Keep it private because
+   it contains the old derived credentials. Removing just the username
+   would leave those credentials in use.
+2. On Windows, the file is `net-clipboard.ini` beside the executable.
+   Restart the program after moving it. On Linux, the file is
+   `$XDG_CONFIG_HOME/net-clipboard/config.ini` (normally
+   `~/.config/net-clipboard/config.ini`). Run `net-clipboard init` again.
+3. Choose the appropriate mode on each machine. Use the same server URL
+   and new clipboard key, then send a fresh clip. Changing the key selects
+   a different clip ID and leaves the old encrypted clip on the server
+   until expiry, eviction or restart.
 
 ## "Cannot reach the net-clipboard server" dialog
 
@@ -47,7 +65,7 @@ contains clipboard content, passwords or keys. It is rotated at 1 MB
 
 | Message | Meaning |
 |---|---|
-| no clip on the server for this username/password | Nothing sent yet, the server was restarted, or the username/password differ between the PCs. |
+| no clip found for this clipboard key | No clip is available, or the clients use different server URLs or clipboard keys. |
 | server returned HTTP 407 | The proxy wants a login. Turn on *Log in to the proxy with my Windows account* in Settings. If it is already on, the proxy rejected your account; the log shows which methods it offered (`Proxy-Authenticate`). |
 | HttpSendRequest: error 12007 / 12029 | Cannot resolve or reach the server or proxy. Check the proxy setting; compare with the browser. |
 | packed clip exceeds 32 MB | Checked on the copier before uploading. Send fewer or smaller files, or zip them first if they compress well. |

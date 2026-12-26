@@ -22,8 +22,10 @@ int main() {
     test_info_output();
     Keys k;
     std::string err;
-    assert(derive_keys("alice", "pässword", k, &err));
-    assert(hex_encode(k.id) == "60ad5b0e7894e89b66ae5b8973a312a3385230793baebc8a348c1f4bd8229d37");
+    assert(!derive_keys("", k, &err));
+    assert(derive_keys(" 测试 pässword ", k, &err));
+    assert(hex_encode(k.id) == "11b2c9ca004ed6003bd2250e8687af74e71c788d353fef1e0e254badc078df2a");
+    assert(hex_encode(k.key) == "7bba120bb5d8aa00f3639ca1c693a234e501ef895c5078a56fc008afe3cc5ce0");
     Bytes blob, plain;
     for (const auto& input : {Bytes{}, Bytes{1, 2, 3}}) {
         assert(encrypt_blob(k, serialize_info({}, input.size()), input, blob, &err));

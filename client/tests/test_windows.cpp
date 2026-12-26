@@ -62,10 +62,11 @@ static void test_pbkdf2_hmac() {
 static void test_derive_and_encrypt() {
     Keys a, a2, b;
     std::string err;
-    CHECK(derive_keys(L"alice", L"pässword", a, &err));
-    CHECK(derive_keys(L"alice", L"pässword", a2, &err));
-    CHECK(derive_keys(L"bob", L"pässword", b, &err));
-    CHECK(a.id.size() == 32 && a.key.size() == 32);
+    CHECK(derive_keys(L" 测试 pässword ", a, &err));
+    CHECK(derive_keys(L" 测试 pässword ", a2, &err));
+    CHECK(derive_keys(L"测试 pässword", b, &err));
+    CHECK(hex_encode(a.id) == "11b2c9ca004ed6003bd2250e8687af74e71c788d353fef1e0e254badc078df2a");
+    CHECK(hex_encode(a.key) == "7bba120bb5d8aa00f3639ca1c693a234e501ef895c5078a56fc008afe3cc5ce0");
     CHECK(a.id == a2.id && a.key == a2.key);
     CHECK(a.id != b.id && a.key != b.key);
     CHECK(a.id != a.key);
@@ -523,27 +524,32 @@ static void test_mode_config() {
         return;
     }
     Config cfg;
-    load_config(cfg, path);
+    CHECK(load_config(cfg, path));
     CHECK(cfg.mode == Mode::Unset);
     const wchar_t* section = L"net-clipboard";
     CHECK(WritePrivateProfileStringW(section, L"hotkey", L"Ctrl+F7", path));
     CHECK(WritePrivateProfileStringW(section, L"mode", L"copier", path));
-    load_config(cfg, path);
+    CHECK(load_config(cfg, path));
     CHECK(cfg.mode == Mode::Copier && cfg.send_hotkey == L"Ctrl+F7" && cfg.fetch_hotkey == kDefaultFetchHotkey);
     CHECK(WritePrivateProfileStringW(section, L"mode", L"paster", path));
-    load_config(cfg, path);
+    CHECK(load_config(cfg, path));
     CHECK(cfg.mode == Mode::Paster && cfg.send_hotkey == kDefaultSendHotkey && cfg.fetch_hotkey == L"Ctrl+F7");
     CHECK(WritePrivateProfileStringW(section, L"mode", L"both", path));
-    load_config(cfg, path);
+    CHECK(load_config(cfg, path));
     CHECK(cfg.mode == Mode::Both && cfg.send_hotkey == kDefaultSendHotkey && cfg.fetch_hotkey == kDefaultFetchHotkey);
     cfg.send_hotkey = L"Alt+F8";
     cfg.fetch_hotkey = L"Alt+F9";
     CHECK(save_config(cfg, path));
-    load_config(cfg, path);
+    CHECK(load_config(cfg, path));
     CHECK(cfg.mode == Mode::Both && cfg.send_hotkey == L"Alt+F8" && cfg.fetch_hotkey == L"Alt+F9");
     CHECK(WritePrivateProfileStringW(section, L"mode", L"copier", path));
-    load_config(cfg, path);
+    CHECK(load_config(cfg, path));
     CHECK(cfg.send_hotkey == L"Alt+F8");  // Explicit setting wins over legacy hotkey.
+    for (auto value : {L"old", L""}) {
+        CHECK(WritePrivateProfileStringW(section, L"username", value, path));
+        CHECK(!load_config(cfg, path));
+        CHECK(!cfg.complete());
+    }
     CHECK(DeleteFileW(path));
 }
 
@@ -667,7 +673,7 @@ static void e2e_round_trip(const ProxyOptions& proxy, const std::wstring& server
     std::string err;
     Bytes rnd(8);
     random_bytes(rnd.data(), rnd.size());
-    CHECK(derive_keys(L"e2e-" + from_utf8(hex_encode(rnd)), L"secret", k, &err));
+    CHECK(derive_keys(L"e2e-" + from_utf8(hex_encode(rnd)), k, &err));
     std::wstring url = clip_url(server, k.id);
     Bytes blob, got;
     CHECK(net_get_clip(proxy, url, got, &err) == NetStatus::NotFound);
@@ -740,7 +746,7 @@ static void interop(const std::wstring& op, const std::wstring& addr) {
     direct.mode = ProxyMode::None;
     std::string err;
     Keys keys;
-    CHECK(derive_keys(L"测试用户", L"pässword", keys, &err));
+    CHECK(derive_keys(L" 测试 pässword ", keys, &err));
     auto url = clip_url(L"http://" + addr, keys.id);
     Bytes blob, data(100000, 0xab);
     Payload p;

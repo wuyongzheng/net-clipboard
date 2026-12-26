@@ -15,15 +15,16 @@ The paster sends only GET requests carrying the clip ID to the server.
 Proxy login goes to the proxy. The [upload guard](architecture.md#upload-guard-paster-must-never-upload)
 prevents the paster from sending local clipboard data. Choose **Paster**
 on any machine that must never upload. **Both** allows explicit uploads.
-The server shares one clip across all clients with matching credentials
+The server shares one clip across all clients with the same clipboard key
 and has no record of their local modes.
 
 **Limits and your responsibilities**
 
-- **Your password is the whole security.** Anyone who has the clip ID and
-  the encrypted clip (the server, or the proxy) can guess passwords offline.
-  PBKDF2 slows this down but cannot save a weak password. Use a long,
-  random one.
+- **Choose a long, unique clipboard key.** Anyone who knows the clip ID
+  can check guesses offline. PBKDF2 slows this down. The fixed salt means
+  the same key produces the same ID and encryption key on every server,
+  so work spent guessing keys can be reused across servers. Two people
+  who choose the same key on the same server share a clipboard.
 - **Trust every machine that can send.** Any Copier or Both client with
   matching credentials can replace the shared clip. The proxy cannot scan
   encrypted clips. Windows marks received files as downloaded from the
@@ -51,7 +52,7 @@ could misreport expiration, and a clip can be replaced or evicted before
 the advertised time.
 
 On Windows, DPAPI protects the derived credentials. On Linux, protect
-`config.ini` as carefully as your password. Its contents are sufficient
+`config.ini` as carefully as your clipboard key. Its contents are sufficient
 to use the clip from another machine. Keep diagnostics and `info` output
 private if filenames or hostnames are sensitive.
 

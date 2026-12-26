@@ -1,5 +1,9 @@
 # Building and testing
 
+Both makefiles use Python 3.7+ (standard library only) to generate the build
+version. GNU make runs `python3` and NMAKE runs `python`. Git is needed for
+local version detection and the version tests in `make check`.
+
 ## Windows client
 
 The Windows client builds with either toolchain, from the same sources:
@@ -118,6 +122,8 @@ seconds.
 
 ## What the tests cover
 
+- `tools/test_version.py` uses a temporary repository to check tags,
+  development builds, dirty files, release overrides and invalid tags.
 - `server/server_test.go`: LRU eviction, replacement, expiry, info framing, entry limit, HTTP
   status codes, size suffix parsing.
 - `client/tests/test_common.h` and `test_linux.cpp` cover Unicode, path
@@ -180,25 +186,39 @@ changing `tools/make_icons.py`, run `python3 tools/make_icons.py`.
 
 ## Versioning and releases
 
-The client's version is defined once, in `client/common/version.h` (the three
-numbers and the `NC_VERSION` string); `app.rc` and the C++ code use it. The
-server's is `version` in `server/main.go`. `make version-check` (part of
-`make check` and of CI) fails if they disagree. The manifest's assembly
-version is fixed at 1.0.0.0 and is not the product version.
+The owner chooses the release version by tagging the commit. The Windows
+client, both Linux clients and both servers use the same version. The
+[protocol components](protocol.md) each have their own version and only
+change when that component becomes incompatible.
 
-To release version X.Y.Z:
-
-1. Set X.Y.Z in `client/common/version.h` and `server/main.go`, run
-   `make check`, and commit.
-2. `git tag vX.Y.Z && git push origin master vX.Y.Z`
-3. The *Release* workflow checks that the tag matches the version, tests
-   the server and uses the reusable Linux workflow to build and test both
-   CLI architectures on native runners. A common container provides the
-   build environment. The runtime has no distribution name or release check.
-4. The release job collects both clients, builds the MinGW Windows program
-   and both static servers, and creates a **draft** with those five binaries,
-   `LICENSE`, `THIRD-PARTY-NOTICES.txt`, `SHA256SUMS` and generated notes.
+1. Check that the intended changes are committed and the tests pass.
+2. Tag and push the release. For example, to release 0.7.0 run
+   `git tag v0.7.0 && git push origin master v0.7.0`.
+3. The release workflow passes the triggering tag to each build through
+   `NC_RELEASE_TAG`. The build validates the `vX.Y.Z` format. Each component
+   is a decimal number from 0 to 65535 without leading zeros, as the
+   Windows version resource uses 16-bit fields.
+4. GitHub Actions builds and tests the Linux clients on native runners,
+   packages them with the Windows client and Linux servers, and checks
+   the versions. The draft includes all five binaries, licenses, checksums
+   and generated notes.
 5. Review the draft on GitHub and publish it manually.
+
+### Local versions
+
+`make version` prints the software version. `tools/version.py` uses
+`git describe --tags --dirty` for local builds. At a release tag such as
+`v0.7.0` the version is `0.7.0`. Three commits later it might be
+`0.7.0-3-gabcdef1`. Changes to tracked files append `-dirty`. With no
+reachable release tag the fallback is `dev-g<hash>`, or `dev` when Git
+metadata is unavailable.
+
+Both makefiles generate `nc_version.h` and `version.mk` in the build
+directory. The Windows numeric version uses the base release or 0.0.0,
+with a fourth component of zero. The string fields retain the full
+description. Go builds receive the version via the linker. A direct
+`go build` defaults to `dev`. Run `make version-check` to compare the
+native CLI and server version output with the generated version.
 
 Local `make dist` packages the host CLI and both Linux servers plus the Windows
 client. With `CLIENT_DIR=path` it instead collects both prebuilt Linux clients

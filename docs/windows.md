@@ -25,9 +25,7 @@ exact list of clipboard formats.
    Put it in a folder you can write to, e.g.
    `%LOCALAPPDATA%\net-clipboard`. Settings (`net-clipboard.ini`) and the log
    (`net-clipboard.log`) are kept next to the exe.
-2. Run it. On first start the settings dialog appears:
-
-   ![Settings dialog](images/settings.png)
+2. Run it. On first start, fill in the settings dialog.
 
    - Choose **Copier** to send only, **Paster** to receive only, or **Both**
      to send and receive. No mode is preselected. The mode is locked
@@ -35,10 +33,11 @@ exact list of clipboard formats.
      `net-clipboard.ini` to `copier`, `paster` or `both`, then restart.
    - **Server URL**: e.g. `http://clip.example.com:8080` (or `https://host:8443`,
      or `http://...`).
-   - **Username** and **password**: the same on both PCs. They are
-     case-sensitive. The password is not stored; a derived key is, protected
-     with your Windows login (DPAPI), so the INI file is useless on another
-     PC or account.
+   - Enter the same **Clipboard key** on each PC. Case and spaces count,
+     including spaces at either end. Windows protects the derived credentials
+     with your Windows login (DPAPI). The key you type is never saved.
+     When editing settings, leave this field blank to keep the current
+     clipboard or enter a new key to switch clipboards.
    - **Send hotkey** defaults to Ctrl+Alt+Shift+C. **Fetch hotkey** defaults
      to Ctrl+Alt+Shift+V. Only the shortcuts for your mode are active.
    - **Press Ctrl+V after fetching** is on by default in Paster and Both modes.
