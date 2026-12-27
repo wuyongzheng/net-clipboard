@@ -1,7 +1,7 @@
 # net-clipboard
 
 Share an encrypted clipboard between Windows and headless Linux machines
-through a small server you run. Choose a mode on each machine during setup.
+through a public or self-hosted server. Choose a mode on each machine during setup.
 
 | Mode | Send | Fetch | Clipboard info |
 |---|---|---|---|
@@ -29,16 +29,19 @@ Use `SHA256SUMS` to verify them or [build from source](docs/building.md).
 
 ### Start the server
 
-Run the Linux amd64 or arm64 server with a TLS certificate. This example
-expires clips 24 hours after upload.
+On Linux, run this command to start the server on HTTP port 8080.
 
 ```sh
-net-clipboard-server -https :443 -cert fullchain.pem -key privkey.pem -max-age 24h
+net-clipboard-server -http :8080
 ```
 
-Omit `-max-age` for indefinite retention subject to storage limits and
-server restarts. For a local test, use `net-clipboard-server -http :8080`.
-See [server setup](docs/server.md) for storage limits and optional disk offloading.
+Use `http://HOST:8080` on each client, replacing `HOST` with the server's
+hostname or IP address. See [server setup](docs/server.md) for more options.
+
+Alternatively, you can use my free public server at
+`https://www.wuyongzheng.com/netclip/` without registering. Clips are limited
+to 32 MiB and expire after 24 hours. Older clips may be evicted earlier
+when storage is full.
 
 ### Configure the clients
 
