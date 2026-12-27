@@ -42,8 +42,27 @@ Over plain HTTP, clips are still end-to-end encrypted, but the clip ID, sizes
 and timing are visible to anyone on the path, and a proxy can modify
 responses (the client detects a modified clip and refuses it).
 
-The server logs one line per request to stderr (no clip content, and only the
-first 8 characters of the clip ID).
+### Request logs
+
+The server writes one ASCII line per request to stderr. It logs the client
+IP without a port, method, path, declared upload size, response size, status
+and elapsed time rounded to the nearest microsecond (`us`).
+
+```text
+2026/12/26 22:25:52 203.0.113.42 GET /v1/clip/bcf20007/info in=0 out=86 status=200 83us
+```
+
+The server omits query strings and bodies. It shortens clip IDs to eight
+characters, keeping the `/info` suffix. It logs up to 64 bytes of the decoded
+path after redaction, including on unknown routes. It escapes non-ASCII
+and control characters so each request stays on one line.
+
+For logging only, the server trusts a single local reverse proxy. When
+the connection comes from a loopback address, it uses the rightmost
+IP in `X-Forwarded-For`, which Apache appends by default. If the final
+value is missing or invalid, or the connection comes from any other
+address, it logs the direct peer. Any local process that can connect
+over loopback can supply this address.
 
 ### Apache reverse proxy
 

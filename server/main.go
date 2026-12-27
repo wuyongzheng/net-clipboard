@@ -87,6 +87,7 @@ func newServer(addr string, h http.Handler) *http.Server {
 }
 
 func main() {
+	log.SetOutput(asciiLog{os.Stderr})
 	httpAddr := flag.String("http", "", "listen address for plain HTTP, e.g. :8080 (empty: disabled)")
 	httpsAddr := flag.String("https", "", "listen address for HTTPS, e.g. :443 (empty: disabled; needs -cert and -key)")
 	certFile := flag.String("cert", "", "TLS certificate chain file (PEM), e.g. Let's Encrypt fullchain.pem")

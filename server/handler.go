@@ -6,7 +6,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"time"
 )
 
 // An oversized upload is read and discarded up to this size so that the
@@ -137,42 +136,5 @@ func NewHandler(s *Store) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(MarkerHeader, "1")
 		mux.ServeHTTP(w, r)
-	})
-}
-
-type statusWriter struct {
-	http.ResponseWriter
-	status int
-	bytes  int64
-}
-
-func (w *statusWriter) WriteHeader(code int) {
-	w.status = code
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *statusWriter) Write(b []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	n, err := w.ResponseWriter.Write(b)
-	w.bytes += int64(n)
-	return n, err
-}
-
-// logRequests logs one line per request. Only the first 8 characters of a
-// clip ID are logged.
-func logRequests(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		sw := &statusWriter{ResponseWriter: w}
-		next.ServeHTTP(sw, r)
-		path := r.URL.Path
-		if len(path) > 17 {
-			path = path[:17] + "…"
-		}
-		log.Printf("%s %s %s in=%d out=%d status=%d %s",
-			r.RemoteAddr, r.Method, path, r.ContentLength, sw.bytes, sw.status,
-			time.Since(start).Round(time.Millisecond))
 	})
 }

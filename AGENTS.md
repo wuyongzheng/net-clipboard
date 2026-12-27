@@ -93,6 +93,12 @@ hotkeys, clipboard, Ctrl+V) cannot be tested by agents; say so when changing it.
 
 ## Decisions log
 
+- 2026-12-27: Keep server logs printable ASCII, one line per request. Log
+  IPs without ports or proxy markers. Only for loopback peers, use the
+  rightmost X-Forwarded-For value if it is a valid IP. No flag. Shorten
+  clip IDs to eight characters, keep /info, omit queries and cap decoded
+  paths at 64 bytes after redaction. Round durations to microseconds (us).
+
 - 2026-12-26: Server eviction is FIFO by upload, including memory-only mode.
   Neither GET changes order. Optional `-offload-dir` and `-max-memory` use
   one immediately unlinked Linux temporary file. `-max-total` covers both
